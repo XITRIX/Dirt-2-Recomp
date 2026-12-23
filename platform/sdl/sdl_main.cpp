@@ -23,6 +23,7 @@
 #include <thread>
 
 #include "../platform.h"
+#include "../saved_resolution.h"
 #include "recomp/host.h"
 #include "recomp/startup_trace.h"
 #include "../../shims/vfs.h"
@@ -309,9 +310,8 @@ std::atomic<bool> g_guest_done{false};
 std::string g_saves_dir;
 std::string g_hw_config;  // the game's hardware_settings_config.xml
 
-// The game falls back to its largest mode (x2, supersampling) when the saved
-// resolution is not one we offer, e.g. its first-run 1024x768. Start such a
-// config at the native (x1) mode instead; after that the game's menu decides.
+// Starts the game in the mode it saved, or in the native (x1) one when that is
+// not on offer; after that the game's menu decides (platform/saved_resolution.h).
 void normalise_resolution(const std::string& path) {
     std::FILE* f = std::fopen(path.c_str(), "rb");
     if (!f) return;
@@ -319,33 +319,14 @@ void normalise_resolution(const std::string& path) {
     char buf[4096];
     for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) xml.append(buf, n);
     std::fclose(f);
-    const size_t tag = xml.find("<resolution ");
-    if (tag == std::string::npos) return;
-    auto attr = [&](const char* name, size_t& pos, size_t& len) {
-        const std::string key = std::string(" ") + name + "=\"";
-        pos = xml.find(key, tag);
-        if (pos == std::string::npos || pos > xml.find('>', tag)) return false;
-        pos += key.size();
-        len = xml.find('"', pos) - pos;
-        return true;
-    };
-    size_t wp, wl, hp, hl;
-    if (!attr("width", wp, wl) || !attr("height", hp, hl)) return;
-    const uint32_t w = uint32_t(std::stoul(xml.substr(wp, wl))), h = uint32_t(std::stoul(xml.substr(hp, hl)));
-    const platform::DisplayMode* native = nullptr;
-    for (const auto& m : platform::display_modes()) {
-        if (m.width == w && m.height == h) return;  // already one of ours
-        if (m.scale == 1.0f) native = &m;
-    }
-    if (!native) return;
-    // Height first: replacing width would move the height attribute's offset.
-    xml.replace(hp, hl, std::to_string(native->height));
-    xml.replace(wp, wl, std::to_string(native->width));
+    const auto saved = platform::normalise_saved_resolution(xml, platform::display_modes());
+    if (!saved.changed) return;
     if (std::FILE* o = std::fopen(path.c_str(), "wb")) {
         std::fwrite(xml.data(), 1, xml.size(), o);
         std::fclose(o);
-        rt::log("platform: saved resolution %ux%u is not offered, starting at native %ux%u", w, h, native->width,
-                native->height);
+        rt::log("platform: saved mode %ux%u at %s Hz is not offered, starting at %ux%u at %u Hz", saved.width,
+                saved.height, saved.refresh.empty() ? "?" : saved.refresh.c_str(), saved.mode->width,
+                saved.mode->height, saved.mode->refresh);
     }
 }
 

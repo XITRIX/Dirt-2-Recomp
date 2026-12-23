@@ -55,3 +55,8 @@ add_executable(runtime_native_stack_walk test_native_stack_walk.cpp)
 target_include_directories(runtime_native_stack_walk PRIVATE ${CMAKE_SOURCE_DIR}/runtime/include)
 target_compile_options(runtime_native_stack_walk PRIVATE -UNDEBUG)
 add_test(NAME runtime_native_stack_walk COMMAND runtime_native_stack_walk)
+
+add_executable(platform_saved_resolution test_saved_resolution.cpp)
+target_include_directories(platform_saved_resolution PRIVATE ${CMAKE_SOURCE_DIR})
+target_compile_options(platform_saved_resolution PRIVATE -UNDEBUG)
+add_test(NAME platform_saved_resolution COMMAND platform_saved_resolution)
