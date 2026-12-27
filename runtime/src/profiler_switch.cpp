@@ -78,6 +78,12 @@ u32 tick_info() { return hosversionAtLeast(13, 0, 0) ? InfoType_ThreadTickCount 
 void run(void*) {
     u64 last = armGetSystemTick();
     const bool indirect = profile_indirect_enabled.load();
+#if defined(__SWITCH2__)
+    u64 last_flush = last;
+    constexpr s64 idle_delay = 500000000ll;
+#else
+    constexpr s64 idle_delay = 10000000000ll;
+#endif
     // Wall samples of the innermost active indirect call, not instruction PC
     // or self CPU samples. No target thread is paused or inspected unsafely.
     std::map<std::pair<uint32_t, uint64_t>, uint32_t> contexts;
@@ -91,7 +97,7 @@ void run(void*) {
         // Jitter around 20Hz to avoid locking onto a fixed phase of a frame.
         jitter = jitter * 1664525u + 1013904223u;
         const s64 delay = pc_enabled ? 40000000ll + jitter % 20000001u
-                                    : (indirect ? 10000000ll : 10000000000ll);
+                                    : (indirect ? 10000000ll : idle_delay);
         svcSleepThread(delay);
         const u64 now = armGetSystemTick();
         if (pc_enabled) {
@@ -125,7 +131,13 @@ void run(void*) {
                 else if (contexts.size() < 8192) contexts.emplace(captured[i], 1);
             }
         }
-        if ((indirect || pc_enabled) && now - last < armGetSystemTickFreq() * 10) continue;
+#if defined(__SWITCH2__)
+        if (now - last_flush >= armGetSystemTickFreq() / 2) {
+            flush_profile_buffer();
+            last_flush = now;
+        }
+#endif
+        if (now - last < armGetSystemTickFreq() * 10) continue;
         const double wall_ms = double(now - last) * 1000.0 / double(armGetSystemTickFreq());
         last = now;
         std::array<Tracked, 128> samples{};
@@ -201,6 +213,24 @@ void run(void*) {
     }
 }
 }
+#if defined(__SWITCH2__)
+uint64_t profile_guest_cpu_ns(uint32_t guest_id) {
+    if (!enabled.load(std::memory_order_relaxed)) return UINT64_MAX;
+    // Keep handles alive during the query but do not wait for sampling or
+    // registration on the presentation path. Never suspend the other thread.
+    std::unique_lock lock(mutex, std::try_to_lock);
+    if (!lock) return UINT64_MAX;
+    for (const auto& t : tracked) {
+        if (!t.handle || t.guest_id != guest_id) continue;
+        u64 ticks = 0;
+        if (R_SUCCEEDED(svcGetInfo(&ticks, tick_info(), t.handle, TickCountInfo_Total)))
+            return armTicksToNs(ticks);
+        break;
+    }
+    return UINT64_MAX;
+}
+#endif
+
 void profile_register_thread(uint32_t entry, uint32_t guest_id) {
     if (!enabled.load()) return;
     u64 stack_lo = 0, stack_hi = 0;
@@ -248,6 +278,9 @@ void start_profiler() {
         if (R_FAILED(rc)) threadClose(&profiler);
     }
     if (R_FAILED(rc)) { enabled = false; log("prof-switch: disabled; thread creation failed %08X", unsigned(rc)); return; }
+#if defined(__SWITCH2__)
+    enable_profile_buffer();
+#endif
     log("prof-switch: guest CPU accounting enabled; 10s reporting interval, no per-draw logging");
     if (pc_enabled) log("prof-pc: 20Hz instruction sampling enabled for guest tid %u; briefly suspends only that worker, captures PC/LR and optional bounded frame chain, then resumes before allocation/logging",pc_tid);
     if (profile_indirect_enabled.load()) log("prof-switch: 100Hz indirect-call wall sampling enabled; inclusive context, not instruction PC/self CPU time");

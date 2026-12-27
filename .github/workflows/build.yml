@@ -1,4 +1,4 @@
-# Shared host preparation, then independent macOS/iOS/Android/Switch builds.
+# Shared host preparation, then independent macOS/iOS/Android/Switch/Switch 2 builds.
 # Only preparation reads the private game input; no original executable or
 # playable assets are uploaded. See README.md for required repository secrets.
 name: Build
@@ -167,11 +167,33 @@ jobs:
             target: switch-nvk
             artifact: DiRT2-Switch
             package: build/package/switch/DiRT2-switch.zip
+          - platform: switch2
+            runner: ubuntu-24.04
+            container: devkitpro/devkita64:20260219
+            target: switch2
+            artifact: DiRT2-Switch2
+            package: build/package/switch2-release/DiRT2-switch2.zip
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
       - uses: ./.github/actions/build-tools
+      - name: Install pinned Switch 2 SDK and guest compiler
+        if: matrix.platform == 'switch2'
+        env:
+          DEVKITPRO: /opt/devkitpro
+          OUNCE_DEVKIT_URL: https://github.com/ouncebrew/ounce-devkit/releases/download/devkit-20261115b/ounce-devkit-20261115b.tar.xz
+          OUNCE_DEVKIT_SHA256: e6866198bfb44144c8227288c6315772a6a505cacca54b08cd0e6232a84f4729
+        run: |
+          apt-get install -y --no-install-recommends build-essential clang xz-utils spirv-tools libdigest-sha-perl
+          archive="$RUNNER_TEMP/ounce-devkit.tar.xz"
+          curl -fsSL --retry 3 "$OUNCE_DEVKIT_URL" -o "$archive"
+          printf '%s  %s\n' "$OUNCE_DEVKIT_SHA256" "$archive" | sha256sum --check
+          tar -xJf "$archive" -C "$DEVKITPRO"
+          test -f "$DEVKITPRO/libounce/cmake/Switch2.cmake"
+          test -f "$DEVKITPRO/portlibs/switch2/lib/libouncevk.a"
+          echo "DEVKITPRO=$DEVKITPRO" >> "$GITHUB_ENV"
+          echo "OUNCE_DEVKIT_SHA256=$OUNCE_DEVKIT_SHA256" >> "$GITHUB_ENV"
       - name: Android Java
         if: matrix.platform == 'android'
         uses: actions/setup-java@v4
@@ -236,6 +258,7 @@ jobs:
             build/nvk-sdk
             build/src/dxvk-android
             build/src/dxvk-switch
+            build/src/dxvk-switch2
           key: target-libs-v1-${{ matrix.platform }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.key }}
       - name: Restore compiler cache
         id: compiler
@@ -264,15 +287,19 @@ jobs:
             build/nvk-sdk
             build/src/dxvk-android
             build/src/dxvk-switch
+            build/src/dxvk-switch2
           key: target-libs-v1-${{ matrix.platform }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.key }}
       - name: Prepare native headers on cache hits
-        if: steps.libraries.outputs.cache-hit == 'true' && (matrix.platform == 'android' || matrix.platform == 'switch')
+        if: steps.libraries.outputs.cache-hit == 'true' && (matrix.platform == 'android' || matrix.platform == 'switch' || matrix.platform == 'switch2')
         run: bash tools/scripts/prepare_sources.sh --dxvk-only
       - name: Build and package game
         id: game
         run: |
           ccache -z
           bash tools/ci/build-platform.sh '${{ matrix.platform }}' game
+      - name: Verify release configuration and packaged NRO
+        if: matrix.platform == 'switch' || matrix.platform == 'switch2'
+        run: python3 tools/ci/verify_switch_release.py '${{ matrix.platform }}' '${{ matrix.package }}'
       - name: Compiler cache statistics
         if: always() && steps.compiler.outcome == 'success'
         run: ccache -s

@@ -123,12 +123,17 @@ xcrun devicectl device install app --device <device id> build/ios/dirt2.app
 
 ### Prebuilt binaries (GitHub Actions)
 
-`.github/workflows/build.yml` builds macOS, iOS, Android and Switch in an independent platform matrix on every push to `main`, on `v*` tags, and on demand (**Actions → Build → Run workflow**):
+`.github/workflows/build.yml` builds macOS, iOS, Android, Switch and Switch 2 on demand through **Actions → Build → Run workflow**.
 
 - `DiRT2-macOS.zip`: the app, ad hoc signed. Right-click it and choose **Open** the first time.
 - `DiRT2-iOS-unsigned.ipa`: unsigned. Sign it with your own team, using a profile that grants the entitlements in `platform/apple/dirt2.entitlements`: the 4 GB address space and the increased memory limit (iCloud is optional).
 - `DiRT2-android-arm64-debug.apk`: Android ARM64 development build.
-- `DiRT2-switch.zip`: Switch homebrew package using DX11/DXVK/NVK.
+- `DiRT2-switch.zip` contains the Switch release using DX11/DXVK/NVK.
+- `DiRT2-switch2.zip` contains the Switch 2 performance release using DX11/DXVK/OunceVK.
+
+Both release NROs appear as **Dirt 2** by **XITRIX**. They ignore SD card
+debug configuration and have profiling, HUD, GPU capture and startup
+watchdog disabled. CI verifies the packaged NRO before publishing it.
 
 The game files aren't in this repository. CI takes `dirt2_game.exe` (v1.1; the job checks its SHA-256) and `dirt2.ico` from a **private repository** of your own:
 
@@ -146,11 +151,11 @@ The game files aren't in this repository. CI takes `dirt2_game.exe` (v1.1; the j
 
 Alternatively, set the secret `DIRT2_GAME_URL` to a downloadable zip with the same two files.
 
-A preparation job builds the host recompiler once and lifts the game once for all four platforms. A second preparation job builds LLVM's macOS libraries/`llvm-tblgen` and MoltenVK's shared external libraries once for the Apple jobs. These inputs are passed between runners as short-lived tar artifacts, preserving executable permissions and hidden build stamps. The original game executable and playable data are never included in these artifacts.
+A preparation job builds the host recompiler once and lifts the game once for all five platforms. A second preparation job builds LLVM's macOS libraries/`llvm-tblgen` and MoltenVK's shared external libraries once for the Apple jobs. These inputs are passed between runners as short-lived tar artifacts, preserving executable permissions and hidden build stamps. The original game executable and playable data are never included in these artifacts.
 
-Each platform has an exact dependency cache keyed by its runner/toolchain, submodule revisions, scripts and patches, plus a separate rolling compiler cache. Libraries are saved before compiling the game, and compiler caches are saved even on game compilation failure. Android uses the pinned NDK on a macOS runner; Switch uses the pinned ARM64 NVK SDK container on an ARM64 Linux runner. The Switch artifact uses the primary DX11/DXVK/NVK renderer. No device deployment runs in CI.
+Each platform has an exact dependency cache keyed by its runner/toolchain, submodule revisions, scripts and patches, plus a separate rolling compiler cache. Libraries are saved before compiling the game, and compiler caches are saved even on game compilation failure. Android uses the pinned NDK on a macOS runner; Switch uses the pinned ARM64 NVK SDK container on an ARM64 Linux runner. The Switch 2 job uses a pinned devkitA64 image and verifies the Ounce SDK download by SHA-256. No device deployment runs in CI.
 
-Additional artifacts are `DiRT2-Android` (development-signed APK) and `DiRT2-Switch` (homebrew ZIP). The Android development key is generated per clean runner, so these APKs are build/test artifacts rather than a stable signed update channel. The first run builds the libraries; later runs use the caches. Shader warm-up data (`build/pipelines`) is game-derived and not in CI, so CI builds compile shaders on first sight.
+Additional artifacts are `DiRT2-Android` (development-signed APK) and the homebrew ZIPs `DiRT2-Switch` and `DiRT2-Switch2`. The Android development key is generated per clean runner, so these APKs are build/test artifacts rather than a stable signed update channel. The first run builds the libraries; later runs use the caches. Shader warm-up data (`build/pipelines`) is game-derived and not in CI, so CI builds compile shaders on first sight.
 
 ### Troubleshooting
 
@@ -169,7 +174,7 @@ Additional artifacts are `DiRT2-Android` (development-signed APK) and `DiRT2-Swi
 
 An isolated libounce/OunceVK build and Windows build helper are available.
 See [the Switch 2 build instructions](docs/SWITCH2.md). Saves/settings remain
-under `sdmc:/switch/dirt2`. Hardware rendering and gameplay require validation.
+under `sdmc:/switch/dirt2`. Use the local `performance` build for hardware profiling.
 
 ## Nintendo Switch (homebrew)
 

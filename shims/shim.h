@@ -96,7 +96,11 @@ uint32_t open_file_ex(const std::string& win, uint32_t access, uint32_t disposit
 bool set_event(uint32_t h);
 
 // RECOMP_TRACE=1 logs every shim call with its first arguments and result.
+#if defined(DIRT2_SWITCH_RELEASE)
+inline constexpr bool g_trace = false;
+#else
 extern bool g_trace;
+#endif
 void trace_call(const char* sym, uint32_t ret_addr, const Args& a, uint32_t result);
 
 // Calls a guest callback (stdcall) from a shim.

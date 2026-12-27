@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 ROOT=$PWD
 MODE=${1:-all}
-case "$MODE" in all|libraries|game|cpu-hot-inline|cpu-hot-clang|cpu-render-clang|probe) ;; *) echo "Usage: $0 [all|libraries|game|cpu-hot-inline|cpu-hot-clang|cpu-render-clang|probe]" >&2; exit 2 ;; esac
+case "$MODE" in all|libraries|game|cpu-hot-inline|cpu-hot-clang|cpu-render-clang|performance|release|probe) ;; *) echo "Usage: $0 [all|libraries|game|cpu-hot-inline|cpu-hot-clang|cpu-render-clang|performance|release|probe]" >&2; exit 2 ;; esac
 export DEVKITPRO=${DEVKITPRO:-/opt/devkitpro}
 export PATH="$DEVKITPRO/devkitA64/bin:$DEVKITPRO/tools/bin:$PATH"
 TOOLCHAIN="$DEVKITPRO/libounce/cmake/Switch2.cmake"
@@ -15,13 +15,36 @@ if [ "$MODE" = all ] || [ "$MODE" = libraries ]; then
     bash tools/scripts/prepare_sources.sh --dxvk-only
     python3 tools/scripts/prepare_switch_dxvk.py --switch2
     if [ -f build/dxvk/switch2/meson-private/coredata.dat ]; then RECONFIGURE=(--reconfigure); else RECONFIGURE=(); fi
-    meson setup "${RECONFIGURE[@]}" build/dxvk/switch2 build/src/dxvk-switch2         --cross-file build/dxvk/switch2.cross --buildtype=release         -Denable_d3d9=true -Denable_dxgi=true -Denable_d3d11=true -Denable_d3d10=false -Denable_d3d8=false         -Dnative_sdl3=enabled -Dnative_sdl2=disabled -Dnative_glfw=disabled
+    meson setup "${RECONFIGURE[@]}" build/dxvk/switch2 build/src/dxvk-switch2 \
+        --cross-file build/dxvk/switch2.cross --buildtype=release -Db_ndebug=true \
+        -Denable_d3d9=true -Denable_dxgi=true -Denable_d3d11=true -Denable_d3d10=false -Denable_d3d8=false \
+        -Dnative_sdl3=enabled -Dnative_sdl2=disabled -Dnative_glfw=disabled
     ninja -C build/dxvk/switch2 -j"$JOBS"
     python3 tools/scripts/prepare_switch_dxvk.py --switch2 --archive
 fi
 [ "$MODE" != libraries ] || exit 0
 # Source builds are the default; an experimental archive is selected explicitly.
-cmake --preset switch2 -DCMAKE_MAKE_PROGRAM="$(command -v ninja)" -DDIRT2_SWITCH_GENERATED_ARCHIVE=
+PERFORMANCE=OFF
+ARCHIVE=
+BUILD=build/switch2
+CONFIG=RelWithDebInfo
+RELEASE=OFF
+GAME_ARGS=()
+if [ -n "${DIRT2_GAME_DIR:-}" ]; then GAME_ARGS+=("-DDIRT2_GAME_DIR=$DIRT2_GAME_DIR"); fi
+if [ "$MODE" = release ]; then
+    BUILD=build/switch2-release
+    CONFIG=Release
+    RELEASE=ON
+fi
+if [ "$MODE" = performance ] || [ "$MODE" = release ]; then
+    PERFORMANCE=ON
+    python3 tools/scripts/build_switch_cpu_variant.py --switch2-source --output build/switch2-performance --jobs "$JOBS"
+    ARCHIVE="$ROOT/build/switch2-performance/libdirt2_gen.a"
+fi
+cmake --preset switch2 -B "$BUILD" -DCMAKE_BUILD_TYPE="$CONFIG" -DDIRT2_SWITCH_RELEASE="$RELEASE" \
+    "${GAME_ARGS[@]}" -DCMAKE_MAKE_PROGRAM="$(command -v ninja)" \
+    -DPython3_EXECUTABLE="$(command -v python3)" -DDIRT2_SWITCH2_PERFORMANCE="$PERFORMANCE" \
+    -DDIRT2_SWITCH_GENERATED_ARCHIVE="$ARCHIVE"
 if [ "$MODE" = cpu-hot-inline ] || [ "$MODE" = cpu-hot-clang ] || [ "$MODE" = cpu-render-clang ]; then
     CPU_COMPILER=gcc
     CPU_OUTPUT=build/switch2-cpu-hot-inline
@@ -52,6 +75,9 @@ fi
 if [ "$MODE" = probe ]; then
     cmake --build build/switch2 --target dirt2_dx11_probe_nro -j"$JOBS"
     python3 tools/scripts/package_switch2.py --probe --devkitpro "$DEVKITPRO"
+elif [ "$MODE" = release ]; then
+    cmake --build "$BUILD" --target dirt2_nro -j"$JOBS"
+    python3 tools/scripts/package_switch2.py --release --devkitpro "$DEVKITPRO"
 else
     [ -f generated/sources.txt ] || { echo "Lift your DiRT 2 v1.1 executable into generated/ first; use probe mode without game data" >&2; exit 1; }
     cmake --build --preset switch2 -j"$JOBS"

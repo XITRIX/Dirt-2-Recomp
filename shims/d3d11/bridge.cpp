@@ -6,8 +6,15 @@
 // (tools/scripts/gen_d3d11_vtables.py). Hand-written here are the methods
 // taking structs laid out differently in the 32-bit guest (pointers, SIZE_T,
 // HWND) and Map/Unmap, which hand the game guest-memory shadows.
+#include "../debug_env.h"
 #include <d3d11.h>
 #include <dxgi.h>
+#if defined(__SWITCH2__)
+#include <switch/arm/counter.h>
+extern "C" {
+#include <switch/kernel/mutex.h>
+}
+#endif
 
 #include <algorithm>
 #include <array>
@@ -33,6 +40,10 @@
 #include "guest_string.h"
 #include "render_size.h"
 #include "shadow_write.h"
+#include "map_shadows.h"
+#if defined(__SWITCH2__) && defined(DIRT2_D3D11_DXVK)
+#include "upload_worker.h"
+#endif
 #include "perf_stats.h"
 #include "../input/touch_d3d11.h"
 
@@ -80,7 +91,11 @@ uint32_t wrap(I* p);
 uint32_t wrap_by_iid(const GUID& iid, void* obj);
 void on_release(uint32_t proxy);
 
+#if defined(__SWITCH2__) && defined(DIRT2_D3D11_DXVK) && !defined(DIRT2_SWITCH_RELEASE)
+#define DIRT2_PRESELECT_COM_COUNTERS
+#endif
 #include "../com/bridge_core.h"
+#undef DIRT2_PRESELECT_COM_COUNTERS
 
 // ---------------------------------------------------------------------------
 // Guest layouts of the structs that differ (32-bit pointers, SIZE_T, HWND)
@@ -218,6 +233,40 @@ void adapter_get_desc(X86* c);
 void adapter1_get_desc1(X86* c);
 void output_get_desc(X86* c);
 
+#if defined(__SWITCH2__) && defined(DIRT2_D3D11_DXVK)
+// These setters all take (first slot, count, input array). Keep the native
+// call synchronous and resolve every proxy, including null unbinds.
+template <typename T, void (ID3D11DeviceContext::*Set)(UINT, UINT, T* const*)>
+void bind_inputs(X86* c) {
+    auto* context = static_cast<ID3D11DeviceContext*>(to_receiver(rd32(c->esp + 4)));
+    if (context) {
+        const UINT start = rd32(c->esp + 8);
+        const UINT count = rd32(c->esp + 12);
+        with_pointer_inputs<T*>(rd32(c->esp + 16), count,
+            [](uint32_t addr) { return static_cast<T*>(to_host(rd32(addr))); },
+            [&](T* const* values) { (context->*Set)(start, count, values); });
+    } else {
+        c->eax = uint32_t(kInvalidCall);
+    }
+    c->esp += 20;
+}
+
+#define BIND_INPUTS(Method, Type) \
+    OVERRIDE(ID3D11DeviceContext, Method, (bind_inputs<Type, &ID3D11DeviceContext::Method>))
+#define BIND_STAGE(Stage) \
+    BIND_INPUTS(Stage##SetConstantBuffers, ID3D11Buffer) \
+    BIND_INPUTS(Stage##SetShaderResources, ID3D11ShaderResourceView) \
+    BIND_INPUTS(Stage##SetSamplers, ID3D11SamplerState)
+BIND_STAGE(VS)
+BIND_STAGE(PS)
+BIND_STAGE(GS)
+BIND_STAGE(HS)
+BIND_STAGE(DS)
+BIND_STAGE(CS)
+#undef BIND_STAGE
+#undef BIND_INPUTS
+#endif
+
 OVERRIDE(ID3D11Device, CreateBuffer, dev_create_buffer)
 OVERRIDE(ID3D11Device, CreateTexture1D, dev_create_texture1d)
 OVERRIDE(ID3D11Device, CreateTexture2D, dev_create_texture2d)
@@ -245,7 +294,7 @@ OVERRIDE(IDXGIOutput, FindClosestMatchingMode, output_find_mode)
 #endif
 
 // IUnknown itself (QueryInterface for IID_IUnknown).
-const recomp_fn vt_IUnknown[] = {&QI<IUnknown>, &AddRefB<IUnknown>, &ReleaseB<IUnknown>};
+const BridgeSlot vt_IUnknown[] = {&QI<IUnknown>, &AddRefB<IUnknown>, &ReleaseB<IUnknown>};
 template <>
 const VTableDesc& vtable_desc<IUnknown>() {
     static const VTableDesc d{"IUnknown", vt_IUnknown, 3};
@@ -293,34 +342,89 @@ struct MapShadow {
     uint32_t guest = 0, size = 0;
     void* host = nullptr;  // host mapping while mapped
     bool write = false, no_overwrite = false;
-    uint32_t mapped_bytes = 0;
+    uint32_t mapped_bytes = 0, buffer_bytes = 0;
+#if defined(__SWITCH2__)
+    shim::d3d11::ShadowBaseline baseline;
+#else
     std::vector<uint8_t> baseline;
+#endif
     ID3D11Resource* mapped_resource = nullptr;
 };
-std::map<std::pair<uint32_t, uint32_t>, MapShadow> g_maps;
+shim::d3d11::MapShadows<MapShadow> g_maps;
+#if defined(__SWITCH2__)
+// Keep upload copies and worker joins off the shared COM registry lock.
+// If both locks are needed, always take g_mu before the shadow lock.
+struct ShadowMutex {
+    Mutex mutex{};
+    void lock() { mutexLock(&mutex); }
+    void unlock() { mutexUnlock(&mutex); }
+} g_shadow_mu;
+#else
+auto& g_shadow_mu = g_mu;
+#endif
 std::atomic<uint32_t> g_present_frames{0};
 #if defined(DIRT2_D3D11_DXVK) && defined(__SWITCH__)
-bool performance_trace() {
+inline bool performance_trace() {
+#if defined(DIRT2_SWITCH_RELEASE)
+    return false;
+#else
     static const bool on = [] { const char* e = std::getenv("DIRT2_DX11_PERF"); return e && e[0] == '1'; }();
     return on;
+#endif
 }
 std::atomic<uint64_t> g_map_calls{0}, g_map_ns{0}, g_map_read_bytes{0}, g_map_write_bytes{0}, g_map_scan_bytes{0};
 std::atomic<uint64_t> g_bridge_map_ns{0}, g_map_shadow_ns{0}, g_bridge_unmap_ns{0};
 std::atomic<uint64_t> g_shadow_write_ns{0}, g_native_unmap_ns{0}, g_map_lock_ns{0};
+#if defined(__SWITCH2__)
+std::atomic<uint64_t> g_reused_bytes{0}, g_dirty_bytes{0};
+std::atomic<uint64_t> g_large_uploads{0}, g_large_bytes{0}, g_helper_bytes{0}, g_second_bytes{0};
+void upload_large(void* dst, const void* src, size_t size) {
+    static shim::d3d11::UploadWorker worker([] {
+        const char* e = std::getenv("DIRT2_SWITCH_PARALLEL_UPLOAD");
+        return e && e[0] == '1';
+    }(), [] {
+        const char* e = std::getenv("DIRT2_SWITCH_UPLOAD_HELPERS");
+        // The extra helper copied ~3 MiB/frame in rallycross without
+        // reducing copy time. Keep it available for explicit comparisons.
+        return e && e[0] == '2' ? 2u : 1u;
+    }());
+    size_t second = 0;
+    const auto helped = worker.copy(dst, src, size, &second);
+    if (performance_trace()) {
+        g_large_uploads.fetch_add(1, std::memory_order_relaxed);
+        g_large_bytes.fetch_add(size, std::memory_order_relaxed);
+        g_helper_bytes.fetch_add(helped, std::memory_order_relaxed);
+        g_second_bytes.fetch_add(second, std::memory_order_relaxed);
+    }
+}
+#endif
 // Inclusive wall time: lock waits and native operations can overlap other
 // threads. These counters locate bridge costs; they are not exclusive CPU time.
+// Switch 2's SDK provides a direct counter read and integer tick conversion.
+// These nested timers execute thousands of times per frame.
+inline uint64_t bridge_time_ns() {
+#if defined(__SWITCH2__)
+    return armTicksToNs(armGetSystemTick());
+#else
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+#endif
+}
 class BridgeTimer {
     std::atomic<uint64_t>& counter;
-    bool active = performance_trace();
-    std::chrono::steady_clock::time_point start = active ? std::chrono::steady_clock::now()
-                                                        : std::chrono::steady_clock::time_point{};
+    bool active;
+    const uint64_t start;
 public:
-    explicit BridgeTimer(std::atomic<uint64_t>& value) : counter(value) {}
+    explicit BridgeTimer(std::atomic<uint64_t>& value, bool enabled = performance_trace())
+        : counter(value), active(enabled), start(active ? bridge_time_ns() : 0) {}
+    // Shadow processing starts by taking the map lock. Both inclusive timers
+    // can use the same boundary, including when tracing is disabled.
+    BridgeTimer(std::atomic<uint64_t>& value, const BridgeTimer& same_start)
+        : counter(value), active(same_start.active), start(same_start.start) {}
+    bool enabled() const { return active; }
     void stop() {
         if (!active) return;
-        const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::steady_clock::now() - start).count();
-        counter.fetch_add(uint64_t(ns), std::memory_order_relaxed);
+        counter.fetch_add(bridge_time_ns() - start, std::memory_order_relaxed);
         active = false;
     }
     ~BridgeTimer() { stop(); }
@@ -345,7 +449,10 @@ bool small_float_readback(ID3D11Resource* resource, UINT sub, D3D11_TEXTURE2D_DE
 
 void trace_exposure(uint32_t resource, uint32_t flags, HRESULT hr, const D3D11_TEXTURE2D_DESC& desc,
                     const D3D11_MAPPED_SUBRESOURCE& map, uint32_t size, uint32_t actual_resource = 0, double map_ms = 0) {
-    static const bool enabled = std::getenv("DIRT2_LOG_EXPOSURE") != nullptr;
+#if defined(DIRT2_SWITCH_RELEASE)
+    return;
+#endif
+    static const bool enabled = shim::debug_env("DIRT2_LOG_EXPOSURE") != nullptr;
     if (!enabled) return;
     struct Sample { double ms; uint32_t frame, resource, flags, hr, format, pitch, bits[4];
                     uint32_t actual_resource, copy_frame, actual_copy_frame; double age_ms, actual_age_ms, map_ms; };
@@ -410,9 +517,11 @@ void trace_exposure(uint32_t resource, uint32_t flags, HRESULT hr, const D3D11_T
 
 void on_release(uint32_t proxy) {
     std::lock_guard lk(g_mu);
-    for (auto it = g_maps.lower_bound({proxy, 0}); it != g_maps.end() && it->first.first == proxy;) {
-        rt::heap_free(it->second.guest);
-        it = g_maps.erase(it);
+    {
+#if defined(__SWITCH2__)
+        std::lock_guard shadows(g_shadow_mu);
+#endif
+        g_maps.release(proxy, [](const MapShadow& sh) { rt::heap_free(sh.guest); });
     }
     g_swaps.erase(proxy);
     g_exposure_copies.erase(proxy);
@@ -440,7 +549,7 @@ void record_exposure_copy(uint32_t context, uint32_t proxy, ID3D11Resource* dst,
 }
 void ctx_copy_resource(X86* c) {
     const Args a{c};
-    auto* self = static_cast<ID3D11DeviceContext*>(to_host(a[0]));
+    auto* self = static_cast<ID3D11DeviceContext*>(to_receiver(a[0]));
     auto* dst = static_cast<ID3D11Resource*>(to_host(a[1]));
     auto* src = static_cast<ID3D11Resource*>(to_host(a[2]));
     if (self && dst && src) { self->CopyResource(dst, src); record_exposure_copy(a[0], a[1], dst, src); }
@@ -448,7 +557,7 @@ void ctx_copy_resource(X86* c) {
 }
 void ctx_copy_region(X86* c) {
     const Args a{c};
-    auto* self = static_cast<ID3D11DeviceContext*>(to_host(a[0]));
+    auto* self = static_cast<ID3D11DeviceContext*>(to_receiver(a[0]));
     auto* dst = static_cast<ID3D11Resource*>(to_host(a[1]));
     auto* src = static_cast<ID3D11Resource*>(to_host(a[6]));
     const auto* box = a.ptr<D3D11_BOX>(8);
@@ -463,13 +572,17 @@ void ctx_copy_region(X86* c) {
 #endif
 
 // Bytes the game may touch in a mapped subresource.
-uint32_t mapped_size(ID3D11Resource* r, UINT sub, const D3D11_MAPPED_SUBRESOURCE& m) {
+uint32_t mapped_size(ID3D11Resource* r, UINT sub, const D3D11_MAPPED_SUBRESOURCE& m, MapShadow& sh) {
+    // A buffer's ByteWidth cannot change during its lifetime. Textures
+    // must still use each individual mapping's row and depth pitch.
+    if (sh.buffer_bytes) return sh.buffer_bytes;
     D3D11_RESOURCE_DIMENSION dim;
     r->GetType(&dim);
     switch (dim) {
         case D3D11_RESOURCE_DIMENSION_BUFFER: {
             D3D11_BUFFER_DESC d;
             static_cast<ID3D11Buffer*>(r)->GetDesc(&d);
+            sh.buffer_bytes = d.ByteWidth;
             return d.ByteWidth;
         }
         case D3D11_RESOURCE_DIMENSION_TEXTURE3D: {
@@ -499,7 +612,7 @@ void ctx_map(X86* c) {
     BridgeTimer total_timer(g_bridge_map_ns);
 #endif
     const Args a{c};
-    auto* self = static_cast<ID3D11DeviceContext*>(to_host(a[0]));
+    auto* self = static_cast<ID3D11DeviceContext*>(to_receiver(a[0]));
     auto* res = static_cast<ID3D11Resource*>(to_host(a[1]));
     const uint32_t sub = a[2], type = a[3], out = a[5];
     HRESULT hr = E_INVALIDARG;
@@ -512,9 +625,13 @@ void ctx_map(X86* c) {
         const bool exposure_read = type == D3D11_MAP_READ && small_float_readback(res, sub, readback_desc);
         bool measure_map = exposure_read;
 #if defined(DIRT2_D3D11_DXVK) && defined(__SWITCH__)
-        measure_map = measure_map || performance_trace();
+        measure_map = measure_map || total_timer.enabled();
 #endif
+#if defined(__SWITCH2__) && defined(DIRT2_D3D11_DXVK)
+        const auto map_start = measure_map ? bridge_time_ns() : 0;
+#else
         const auto map_start = measure_map ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+#endif
 #if defined(DIRT2_D3D11_DXVK) && (defined(__SWITCH__) || defined(__ANDROID__))
         static const bool fresh_exposure = [] { const char* e = std::getenv("DIRT2_DX11_FRESH_EXPOSURE"); return e && e[0] == '1'; }();
         // Opt-in DiRT2 compatibility experiment, not a change to general D3D11
@@ -565,23 +682,36 @@ void ctx_map(X86* c) {
             m = {};
             hr = self->Map(actual, sub, D3D11_MAP(type), a[4], &m);
         }
+#if defined(__SWITCH2__) && defined(DIRT2_D3D11_DXVK)
+        const uint64_t elapsed_ns = measure_map ? bridge_time_ns() - map_start : 0;
+        const double map_ms = double(elapsed_ns) / 1e6;
+#else
         const double map_ms = measure_map ? std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - map_start).count() : 0;
+#endif
 #if defined(DIRT2_D3D11_DXVK) && defined(__SWITCH__)
-        if (performance_trace()) {
+        if (total_timer.enabled()) {
             g_map_calls.fetch_add(1, std::memory_order_relaxed);
+#if defined(__SWITCH2__)
+            g_map_ns.fetch_add(elapsed_ns, std::memory_order_relaxed);
+#else
             g_map_ns.fetch_add(uint64_t(map_ms * 1e6), std::memory_order_relaxed);
+#endif
         }
 #endif
         if (SUCCEEDED(hr)) {
 #if defined(DIRT2_D3D11_DXVK) && defined(__SWITCH__)
-            BridgeTimer shadow_timer(g_map_shadow_ns), lock_timer(g_map_lock_ns);
+            BridgeTimer shadow_timer(g_map_shadow_ns, total_timer.enabled()), lock_timer(g_map_lock_ns, shadow_timer);
 #endif
-            std::lock_guard lk(g_mu);
+#if defined(__SWITCH2__)
+            std::unique_lock exposure_lock(g_mu, std::defer_lock);
+            if (exposure_read) exposure_lock.lock();
+#endif
+            std::lock_guard lk(g_shadow_mu);
 #if defined(DIRT2_D3D11_DXVK) && defined(__SWITCH__)
             lock_timer.stop();
 #endif
-            MapShadow& sh = g_maps[{a[1], sub}];
-            const uint32_t size = mapped_size(res, sub, m);
+            MapShadow& sh = g_maps.get({a[1], sub});
+            const uint32_t size = mapped_size(res, sub, m, sh);
             if (sh.guest && sh.size < size) {
                 rt::heap_free(sh.guest);
                 sh = MapShadow{};
@@ -596,16 +726,26 @@ void ctx_map(X86* c) {
             sh.no_overwrite = type == D3D11_MAP_WRITE_NO_OVERWRITE;
             sh.mapped_bytes = size;
             if (sh.no_overwrite) {
+#if defined(__SWITCH2__)
+                const bool reused = sh.baseline.begin(rt::host_ptr(sh.guest), size);
+#if defined(DIRT2_D3D11_DXVK)
+                if (reused && total_timer.enabled()) g_reused_bytes.fetch_add(size, std::memory_order_relaxed);
+#endif
+#else
                 sh.baseline.resize(size);
                 std::memcpy(sh.baseline.data(), rt::host_ptr(sh.guest), size);
+#endif
                 static std::atomic<unsigned> logged{0};
                 if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
                     rt::log("d3d11: NO_OVERWRITE map %08X (%u bytes) from %08X", a[1], size, rd32(c->esp));
             }
+#if defined(__SWITCH2__)
+            else sh.baseline.invalidate();
+#endif
             if (type == D3D11_MAP_READ || type == D3D11_MAP_READ_WRITE) {
                 std::memcpy(rt::host_ptr(sh.guest), m.pData, size);
 #if defined(DIRT2_D3D11_DXVK) && defined(__SWITCH__)
-                if (performance_trace()) g_map_read_bytes.fetch_add(size, std::memory_order_relaxed);
+                if (total_timer.enabled()) g_map_read_bytes.fetch_add(size, std::memory_order_relaxed);
 #endif
             }
             // The game reads its scene luminance back through a ring of 1x1 RGBA32F
@@ -630,8 +770,9 @@ void ctx_map(X86* c) {
                 if (bad && have) std::memcpy(g, last, 16);
                 else if (!bad) std::memcpy(last, g, 16), have = true;
             }
+#if !defined(DIRT2_SWITCH_RELEASE)
             // DIRT2_LOG_MAP: reads of small resources (luminance readback) with their values.
-            static const bool log_map = std::getenv("DIRT2_LOG_MAP") != nullptr;
+            static const bool log_map = shim::debug_env("DIRT2_LOG_MAP") != nullptr;
             if (log_map && type != D3D11_MAP_WRITE_DISCARD && type != D3D11_MAP_WRITE_NO_OVERWRITE && size <= 4096) {
                 static std::atomic<uint32_t> n{0};
                 if (n++ % 30 == 0) {
@@ -641,6 +782,7 @@ void ctx_map(X86* c) {
                             a[4], size, rd32(c->esp), f[0], f[1], f[2], f[3]);
                 }
             }
+#endif
             if (out) {
                 wr32(out, sh.guest);
                 wr32(out + 4, m.RowPitch);
@@ -654,7 +796,7 @@ void ctx_map(X86* c) {
             static std::atomic<uint32_t> still{0};
             static std::atomic<int> logged{0};
             if (hr == DXGI_ERROR_WAS_STILL_DRAWING) {
-                if (std::getenv("DIRT2_LOG_MAP") && still++ % 30 == 0)
+                if (shim::debug_env("DIRT2_LOG_MAP") && still++ % 30 == 0)
                     rt::log("d3d11: Map(%08X) still drawing (%u times)", a[1], still.load());
             } else if (logged++ < 20) {
                 rt::log("d3d11: Map(sub %u, type %u) failed: %08X", sub, type, uint32_t(hr));
@@ -672,48 +814,59 @@ void ctx_unmap(X86* c) {
     BridgeTimer total_timer(g_bridge_unmap_ns);
 #endif
     const Args a{c};
-    auto* self = static_cast<ID3D11DeviceContext*>(to_host(a[0]));
+    auto* self = static_cast<ID3D11DeviceContext*>(to_receiver(a[0]));
     auto* res = static_cast<ID3D11Resource*>(to_host(a[1]));
     if (self && res) {
         ID3D11Resource* actual = res;
         {
 #if defined(DIRT2_D3D11_DXVK) && defined(__SWITCH__)
-            BridgeTimer lock_timer(g_map_lock_ns);
+            BridgeTimer lock_timer(g_map_lock_ns, total_timer.enabled());
 #endif
-            std::lock_guard lk(g_mu);
+            std::lock_guard lk(g_shadow_mu);
 #if defined(DIRT2_D3D11_DXVK) && defined(__SWITCH__)
             lock_timer.stop();
 #endif
-            auto it = g_maps.find({a[1], a[2]});
-            if (it != g_maps.end() && it->second.host) {
-                if (it->second.write) {
+            if (auto* sh = g_maps.find({a[1], a[2]}); sh && sh->host) {
+                if (sh->write) {
 #if defined(DIRT2_D3D11_DXVK) && defined(__SWITCH__)
-                    BridgeTimer write_timer(g_shadow_write_ns);
+                    BridgeTimer write_timer(g_shadow_write_ns, total_timer.enabled());
 #endif
-                    size_t written = it->second.mapped_bytes;
-                    if (it->second.no_overwrite)
-                        written = shim::d3d11::write_shadow_changes(it->second.host, rt::host_ptr(it->second.guest),
-                                                                  it->second.baseline.data(), it->second.mapped_bytes);
+                    size_t written = sh->mapped_bytes;
+                    if (sh->no_overwrite)
+#if defined(__SWITCH2__)
+                        written = sh->baseline.upload(sh->host, rt::host_ptr(sh->guest));
+#else
+                        written = shim::d3d11::write_shadow_changes(sh->host, rt::host_ptr(sh->guest),
+                                                                  sh->baseline.data(), sh->mapped_bytes);
+#endif
+#if defined(__SWITCH2__) && defined(DIRT2_D3D11_DXVK)
+                    else if (written >= shim::d3d11::UploadWorker::minimum)
+                        upload_large(sh->host, rt::host_ptr(sh->guest), written);
+#endif
                     else
-                        std::memcpy(it->second.host, rt::host_ptr(it->second.guest), it->second.mapped_bytes);
+                        shim::d3d11::write_shadow_full(sh->host, rt::host_ptr(sh->guest), written);
 #if defined(DIRT2_D3D11_DXVK) && defined(__SWITCH__)
                     write_timer.stop();
-                    if (performance_trace()) {
+                    if (total_timer.enabled()) {
                         // Report actual writes separately from scanned buffer
                         // capacity; NO_OVERWRITE can touch only a small fraction.
                         g_map_write_bytes.fetch_add(written, std::memory_order_relaxed);
-                        if (it->second.no_overwrite)
-                            g_map_scan_bytes.fetch_add(it->second.mapped_bytes, std::memory_order_relaxed);
+                        if (sh->no_overwrite) {
+                            g_map_scan_bytes.fetch_add(sh->mapped_bytes, std::memory_order_relaxed);
+#if defined(__SWITCH2__)
+                            g_dirty_bytes.fetch_add(written, std::memory_order_relaxed);
+#endif
+                        }
                     }
 #endif
                 }
-                it->second.host = nullptr;
-                if (it->second.mapped_resource) actual = it->second.mapped_resource;
-                it->second.mapped_resource = nullptr;
+                sh->host = nullptr;
+                if (sh->mapped_resource) actual = sh->mapped_resource;
+                sh->mapped_resource = nullptr;
             }
         }
 #if defined(DIRT2_D3D11_DXVK) && defined(__SWITCH__)
-        BridgeTimer native_timer(g_native_unmap_ns);
+        BridgeTimer native_timer(g_native_unmap_ns, total_timer.enabled());
 #endif
         self->Unmap(actual, a[2]);
     }
@@ -863,10 +1016,10 @@ void swap_get_desc(X86* c) {
 // DIRT2_SCREENSHOT_DIR (+ _EVERY, _FROM, _COUNT): the back buffer as a BMP,
 // as the D3D9 bridge does, so both renderers' scripted runs can be compared.
 void capture(IDXGISwapChain* sc, uint32_t frame) {
-    static const char* dir = std::getenv("DIRT2_SCREENSHOT_DIR");
-    static const uint32_t every = std::getenv("DIRT2_SCREENSHOT_EVERY") ? std::atoi(std::getenv("DIRT2_SCREENSHOT_EVERY")) : 120;
-    static const uint32_t from = std::getenv("DIRT2_SCREENSHOT_FROM") ? std::atoi(std::getenv("DIRT2_SCREENSHOT_FROM")) : 0;
-    static const uint32_t count = std::getenv("DIRT2_SCREENSHOT_COUNT") ? std::atoi(std::getenv("DIRT2_SCREENSHOT_COUNT")) : 0;
+    static const char* dir = shim::debug_env("DIRT2_SCREENSHOT_DIR");
+    static const uint32_t every = shim::debug_env("DIRT2_SCREENSHOT_EVERY") ? std::atoi(shim::debug_env("DIRT2_SCREENSHOT_EVERY")) : 120;
+    static const uint32_t from = shim::debug_env("DIRT2_SCREENSHOT_FROM") ? std::atoi(shim::debug_env("DIRT2_SCREENSHOT_FROM")) : 0;
+    static const uint32_t count = shim::debug_env("DIRT2_SCREENSHOT_COUNT") ? std::atoi(shim::debug_env("DIRT2_SCREENSHOT_COUNT")) : 0;
     if (!dir || !every || frame < from || frame % every || (count && (frame - from) / every >= count)) return;
     static bool made = false;
     if (!made) {
@@ -942,7 +1095,7 @@ void update_upscale_target(uint32_t proxy, bool force = false) {
 #endif
 }
 
-#if defined(DIRT2_D3D11_DXVK) && defined(__SWITCH__)
+#if defined(DIRT2_D3D11_DXVK) && defined(__SWITCH__) && !defined(DIRT2_SWITCH_RELEASE)
 void profile_dx11_frame(IDXGISwapChain* self, double present_ms) {
     static const bool enabled = [] { const char* e = std::getenv("DIRT2_DX11_PERF"); return e && e[0] == '1'; }();
     if (!enabled || !self) return;
@@ -950,11 +1103,30 @@ void profile_dx11_frame(IDXGISwapChain* self, double present_ms) {
     static PerfStats previous{};
     static bool have = false;
     static auto start = std::chrono::steady_clock::now();
+    static PresentIntervals intervals;
+#if defined(__SWITCH2__)
+    static FrameOutliers outliers;
+    // The pinned game starts guest 260 (render) and 264 (update) first.
+    // These are observations only, never inputs to scheduling decisions.
+    static CpuInterval render_clock, update_clock;
+    const double render_ms = render_clock.add(rt::profile_guest_cpu_ns(260));
+    const double update_ms = update_clock.add(rt::profile_guest_cpu_ns(264));
+    const auto waits = std::exchange(shim::frame_waits, {});
+#endif
+    static auto last = start;
     static unsigned frames = 0;
     static double present_total = 0;
     ++frames; present_total += present_ms;
     const auto now = std::chrono::steady_clock::now();
     const double ms = std::chrono::duration<double, std::milli>(now - start).count();
+    if (have) {
+        const double elapsed = std::chrono::duration<double, std::milli>(now - last).count();
+        intervals.add(elapsed);
+#if defined(__SWITCH2__)
+        outliers.add(elapsed, present_ms, waits, render_ms, update_ms);
+#endif
+    }
+    last = now;
     if (have && ms < 5000) return;
     ID3D11Device* device = nullptr;
     if (FAILED(self->GetDevice(__uuidof(ID3D11Device), reinterpret_cast<void**>(&device)))) return;
@@ -963,12 +1135,17 @@ void profile_dx11_frame(IDXGISwapChain* self, double present_ms) {
     device->Release();
     if (!valid) return;
     const auto cache_stats = proxy_cache().take_statistics();
+#if defined(__SWITCH2__)
+    const auto receiver_hits = proxy_cache().take_receiver_hits();
+#endif
     static uint64_t previous_retirements = g_proxy_generation.load(std::memory_order_acquire);
     const uint64_t retirements = g_proxy_generation.load(std::memory_order_acquire);
     if (have) {
         const auto d = perf_delta(counters, previous);
         const double f = frames;
         rt::log("perf-dx11: %u frames %.1f fps, frame %.3f ms, Present %.3f ms/frame", frames, f * 1000 / ms, ms / f, present_total / f);
+        const auto p = intervals.take();
+        rt::log("perf-dx11: Present interval ms p50 %.3f p95 %.3f p99 %.3f", p[0], p[1], p[2]);
         rt::log("perf-dx11: per frame draws %.1f dispatches %.1f passes %.1f barriers %.1f submissions %.1f cs-chunks %.1f", d[Draws]/f, d[Dispatches]/f, d[RenderPasses]/f, d[Barriers]/f, d[Submits]/f, d[CsChunks]/f);
         rt::log("perf-dx11: wait ms/frame GPU %.3f CS %.3f, waits/frame GPU %.1f CS %.1f, queue-idle %.3f ms/frame, cs-idle %.3f ms/frame", d[GpuWaitUs]/(1000*f), d[CsWaitUs]/(1000*f), d[GpuWaits]/f, d[CsWaits]/f, d[GpuIdleUs]/(1000*f), d[CsIdleUs]/(1000*f));
         rt::log("perf-dx11: maps/frame %.1f native-Map %.3f ms/frame, shadow copies read %.3f MiB/frame write %.3f MiB/frame, NO_OVERWRITE scan %.3f MiB/frame",
@@ -989,11 +1166,33 @@ void profile_dx11_frame(IDXGISwapChain* self, double present_ms) {
             (unsigned long long)cache_stats[0], (unsigned long long)cache_stats[1],
             (unsigned long long)(retirements - previous_retirements));
         rt::log("perf-dx11: compiler %llu/%llu completed (window +%llu/+%llu); queue-idle is not a hardware GPU occupancy measurement", (unsigned long long)counters[CompileDone], (unsigned long long)counters[CompileTotal], (unsigned long long)d[CompileDone], (unsigned long long)d[CompileTotal]);
+#if defined(__SWITCH2__)
+        rt::log("perf-hitch: >16.67ms %u >33.33ms %u >50ms %u worst %.3f ms Present %.3f ms notified-waits %.3f ms longest-wait %.3f ms caller %08X notifier %u",
+                outliers.over_16, outliers.over_33, outliers.over_50, outliers.longest_ms, outliers.present_ms,
+                outliers.waits.total_ms, outliers.waits.longest_ms, outliers.waits.caller, outliers.waits.notifier);
+        rt::log("perf-hitch-cpu: worst frame CPU ms guest260 %.3f guest264 %.3f (-1 unavailable)",
+                outliers.render_cpu_ms, outliers.update_cpu_ms);
+        rt::log("perf-upload: large maps/frame %.2f large MiB/frame %.3f helper MiB/frame %.3f",
+                g_large_uploads.exchange(0, std::memory_order_relaxed)/f,
+                g_large_bytes.exchange(0, std::memory_order_relaxed)/(1048576*f),
+                g_helper_bytes.exchange(0, std::memory_order_relaxed)/(1048576*f));
+        rt::log("perf-shadow: reused baseline MiB/frame %.3f changed KiB/frame %.3f",
+                g_reused_bytes.exchange(0, std::memory_order_relaxed)/(1048576*f),
+                g_dirty_bytes.exchange(0, std::memory_order_relaxed)/(1024*f));
+        rt::log("perf-render: direct receivers/frame %.1f second helper MiB/frame %.3f mean CPU ms guest260 %.3f guest264 %.3f paired frames %u",
+                receiver_hits/f, g_second_bytes.exchange(0, std::memory_order_relaxed)/(1048576*f),
+                outliers.mean_render(), outliers.mean_update(), outliers.paired);
+        outliers = {};
+#endif
     }
     if (!have) {
         g_map_calls = 0; g_map_ns = 0; g_map_read_bytes = 0; g_map_write_bytes = 0; g_map_scan_bytes = 0;
         g_bridge_map_ns = 0; g_map_shadow_ns = 0; g_bridge_unmap_ns = 0;
         g_shadow_write_ns = 0; g_native_unmap_ns = 0; g_map_lock_ns = 0;
+#if defined(__SWITCH2__)
+        g_reused_bytes = 0; g_dirty_bytes = 0;
+        g_large_uploads = 0; g_large_bytes = 0; g_helper_bytes = 0; g_second_bytes = 0;
+#endif
     }
     previous_retirements = retirements;
     previous = counters; have = true; frames = 0; present_total = 0; start = now;
@@ -1005,7 +1204,7 @@ void swap_present(X86* c) {
     const Args a{c};
     auto* self = static_cast<IDXGISwapChain*>(to_host(a[0]));
     ++g_present_frames;
-#if defined(DIRT2_D3D11_DXVK) && defined(__SWITCH__)
+#if defined(DIRT2_D3D11_DXVK) && defined(__SWITCH__) && !defined(DIRT2_SWITCH_RELEASE)
     static bool first = true;
     if (first) { first = false; rt::log("d3d11: entering first Present"); }
 #endif
@@ -1014,9 +1213,11 @@ void swap_present(X86* c) {
     frame_capture::boundary();
 #endif
     update_upscale_target(a[0]);
+#if !defined(DIRT2_SWITCH_RELEASE)
     static uint32_t frames = 0;
     if (self) capture(self, ++frames);
-#if defined(DIRT2_D3D11_DXVK) && defined(__SWITCH__)
+#endif
+#if defined(DIRT2_D3D11_DXVK) && defined(__SWITCH__) && !defined(DIRT2_SWITCH_RELEASE)
     static const bool timing = [] { const char* e = std::getenv("DIRT2_DX11_PERF"); return e && e[0] == '1'; }();
     const auto present_start = timing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 #endif
@@ -1024,12 +1225,13 @@ void swap_present(X86* c) {
     if (!(a[2] & DXGI_PRESENT_TEST)) platform::touch::present_d3d11(self);
 #endif
     const HRESULT hr = self ? self->Present(a[1], a[2]) : E_INVALIDARG;
-#if defined(DIRT2_D3D11_DXVK) && defined(__SWITCH__)
+#if defined(DIRT2_D3D11_DXVK) && defined(__SWITCH__) && !defined(DIRT2_SWITCH_RELEASE)
     if (timing) profile_dx11_frame(self, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - present_start).count());
 #endif
-#if defined(DIRT2_D3D11_DXVK) && defined(__SWITCH__)
+#if defined(DIRT2_D3D11_DXVK) && defined(__SWITCH__) && !defined(DIRT2_SWITCH_RELEASE)
     if (SUCCEEDED(hr)) dirt2_dx11_present_succeeded();
 #endif
+#if !defined(DIRT2_SWITCH_RELEASE)
     static uint32_t n = 0;
     if (n == 0 || (FAILED(hr) && n < 32))
         rt::log("d3d11: Present(sync %u, flags %X) -> %08X", a[1], a[2], uint32_t(hr));
@@ -1039,6 +1241,7 @@ void swap_present(X86* c) {
         rt::log("d3d11: %u presents, %.1f fps", n, 300.0 / std::chrono::duration<double>(t - t0).count());
         t0 = t;
     }
+#endif
     c->eax = uint32_t(hr);
     c->esp += 4 * 4;
 }

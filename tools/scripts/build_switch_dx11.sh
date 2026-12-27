@@ -48,17 +48,24 @@ cmake -S "$SDL_SRC" -B "$WORK/sdl3" -G Ninja \
 cmake --build "$WORK/sdl3" --target install -j6
 python3 tools/scripts/prepare_switch_dxvk.py
 meson setup "$ROOT/build/dxvk/switch-dx11" "$ROOT/build/src/dxvk-switch" \
-    --cross-file "$ROOT/build/dxvk/switch-dx11.cross" --buildtype=release \
+    --cross-file "$ROOT/build/dxvk/switch-dx11.cross" --buildtype=release -Db_ndebug=true \
     -Denable_d3d9=true -Denable_dxgi=true -Denable_d3d11=true -Denable_d3d10=false -Denable_d3d8=false \
     -Dnative_sdl3=enabled -Dnative_sdl2=disabled -Dnative_glfw=disabled
 ninja -C build/dxvk/switch-dx11 -j6
 python3 tools/scripts/prepare_switch_dxvk.py --archive
 fi
 [ "$MODE" != libraries ] || exit 0
+CONFIG=RelWithDebInfo
+RELEASE=OFF
+if [ "${DIRT2_CI_RELEASE:-0}" = 1 ]; then CONFIG=Release; RELEASE=ON; fi
 cmake -S . -B build/switch-dxvk -G Ninja -DCMAKE_TOOLCHAIN_FILE="$SDK/cmake/Switch.cmake" \
-    -DCMAKE_MAKE_PROGRAM="$(command -v ninja)" -DCMAKE_BUILD_TYPE=RelWithDebInfo -DDIRT2_BUILD_TOOLS=OFF \
+    -DCMAKE_MAKE_PROGRAM="$(command -v ninja)" -DCMAKE_BUILD_TYPE="$CONFIG" -DDIRT2_SWITCH_RELEASE="$RELEASE" -DDIRT2_BUILD_TOOLS=OFF \
     -DDIRT2_SWITCH_DXVK=ON -DDIRT2_DEPS_DIR="$PREFIX" \
     "${GENERATED_ARGS[@]}"
 if [ "${DIRT2_ENABLE_CCACHE:-0}" != 1 ]; then export CCACHE_DISABLE=1; fi
 cmake --build build/switch-dxvk --target dirt2_nro -j6
-bash tools/scripts/package_switch.sh
+if [ "$RELEASE" = ON ]; then
+    bash tools/scripts/package_switch_dx11.sh --primary --release --output-dir build/package/switch
+else
+    bash tools/scripts/package_switch.sh
+fi

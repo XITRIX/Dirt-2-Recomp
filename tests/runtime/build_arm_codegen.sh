@@ -11,7 +11,7 @@ FLAGS=(-O2 -std=gnu11 -mcpu=cortex-a78c+crypto -D__SWITCH__ -D__SWITCH2__
        -ffp-contract=off -fPIC -Iruntime/include)
 aarch64-none-elf-gcc "${FLAGS[@]}" -c tests/runtime/arm_codegen_fixture.c -o "$OUT/arm-fixture-gcc.o"
 clang --target=aarch64-none-elf --sysroot="$(aarch64-none-elf-gcc -print-sysroot)" \
-    "${FLAGS[@]}" -fno-math-errno -mno-outline-atomics \
+    "${FLAGS[@]}" -DRECOMP_PACKED_ARM64=1 -DRECOMP_ALIGNED_WINDOW=1 -DRECOMP_STABLE_WINDOW=1 -fno-math-errno -mno-outline-atomics \
     -c tests/runtime/arm_codegen_fixture.c -o "$OUT/arm-fixture-clang.o"
 for compiler in gcc clang; do
     aarch64-none-elf-gcc -nostdlib -Wl,-Ttext=0x100000 -Wl,-Tdata=0x200000 \

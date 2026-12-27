@@ -3,8 +3,10 @@
 # DX11 -> DXVK -> NVK. DIRT2_SWITCH_DXVK=OFF retains D3D9/deko3d.
 if(DIRT2_SWITCH_DXVK)
   add_executable(dirt2 platform/sdl/sdl_main.cpp platform/switch/switch_platform.cpp
-    platform/switch/dxvk_checks.cpp platform/switch/dxvk_preflight.cpp
-    platform/switch/dxvk_watchdog.cpp)
+    platform/switch/dxvk_checks.cpp)
+  if(NOT DIRT2_SWITCH_RELEASE)
+    target_sources(dirt2 PRIVATE platform/switch/dxvk_preflight.cpp platform/switch/dxvk_watchdog.cpp)
+  endif()
   target_compile_definitions(dirt2 PRIVATE DIRT2_SWITCH_DXVK=1 DIRT2_DEFAULT_DX11=1)
   target_compile_definitions(dirt2_shims PRIVATE DIRT2_SWITCH_DXVK=1)
   target_link_libraries(dirt2 PRIVATE dirt2_shims_d3d11)
@@ -33,14 +35,16 @@ target_link_libraries(dirt2 PRIVATE dirt2_shims "$<LINK_GROUP:RESCAN,dirt2_gen,r
 set(DIRT2_VERSION "0.1.0" CACHE STRING "NRO version")
 if(DIRT2_SWITCH_DXVK)
   if(DIRT2_SWITCH2)
-    set(_nro_name "DiRT 2 Switch 2")
-  else()
-    set(_nro_name "DiRT 2")
+    option(DIRT2_SWITCH2_PERFORMANCE "Switch 2 performance build runtime defaults" OFF)
+    if(DIRT2_SWITCH2_PERFORMANCE)
+      target_compile_definitions(dirt2 PRIVATE DIRT2_SWITCH2_PERFORMANCE=1)
+    endif()
   endif()
+  set(_nro_name "Dirt 2")
 else()
   set(_nro_name "DiRT 2 DX9 fallback")
 endif()
-nx_generate_nacp(dirt2.nacp NAME "${_nro_name}" AUTHOR "Dirt2Recomp" VERSION "${DIRT2_VERSION}")
+nx_generate_nacp(dirt2.nacp NAME "${_nro_name}" AUTHOR "XITRIX" VERSION "${DIRT2_VERSION}")
 # The icon is the game's own dirt2.ico (game data, not committed) as the 256x256
 # JPEG elf2nro takes, converted with macOS sips; libnx's default icon otherwise.
 set(_nro_icon)
@@ -54,7 +58,7 @@ if(EXISTS "${CMAKE_BINARY_DIR}/dirt2-icon.jpg")
 endif()
 nx_create_nro(dirt2 NACP dirt2.nacp ${_nro_icon})
 
-if(DIRT2_SWITCH_DXVK AND NOT DIRT2_SWITCH2)
+if(DIRT2_SWITCH_DXVK AND NOT DIRT2_SWITCH2 AND NOT DIRT2_SWITCH_RELEASE)
   # Small native probe, without the recompiled game's static data/constructors
   # or custom exception handler. A CPU crash follows libnx/Atmosphere normally.
   add_executable(dirt2_dx11_probe EXCLUDE_FROM_ALL

@@ -1,0 +1,44 @@
+--- a/src/util/log/log.cpp
++++ b/src/util/log/log.cpp
+@@ -6,5 +6,10 @@
+ 
+ namespace dxvk {
++#ifdef NDEBUG
++  // The global logger is constructed before the application can set DXVK_LOG_LEVEL.
++  Logger Logger::s_instance("");
++#else
+   Logger Logger::s_instance("dxvk-switch.log");
++#endif
+   
+   Logger::Logger(const std::string& fileName)
+@@ -48,4 +53,7 @@
+   
+   void Logger::emitMsg(LogLevel level, const std::string& message) {
++#ifdef NDEBUG
++    return;
++#endif
+     if (level >= m_minLevel) {
+       std::lock_guard<dxvk::mutex> lock(m_mutex);
+@@ -145,4 +153,7 @@
+ 
+   LogLevel Logger::getMinLogLevel() {
++#ifdef NDEBUG
++    return LogLevel::None;
++#endif
+     const std::array<std::pair<const char*, LogLevel>, 6> logLevels = {{
+       { "trace", LogLevel::Trace },
+--- a/src/dxvk/dxvk_presenter.cpp
++++ b/src/dxvk/dxvk_presenter.cpp
+@@ -820,10 +820,10 @@
+       "\n  Image count:  ", swapInfo.minImageCount));
+     
+-#ifdef __SWITCH__
++#if defined(__SWITCH__) && !defined(NDEBUG)
+     std::fprintf(stderr, "NVK: vkCreateSwapchainKHR entering (%ux%u, %u images)\n",
+       swapInfo.imageExtent.width, swapInfo.imageExtent.height, swapInfo.minImageCount);
+ #endif
+     status = m_vkd->vkCreateSwapchainKHR(m_vkd->device(), &swapInfo, nullptr, &m_swapchain);
+-#ifdef __SWITCH__
++#if defined(__SWITCH__) && !defined(NDEBUG)
+     std::fprintf(stderr, "NVK: vkCreateSwapchainKHR returned %d\n", int(status));
+ #endif

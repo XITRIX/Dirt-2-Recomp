@@ -10,10 +10,13 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--probe', action='store_true')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--probe', action='store_true')
+    modes.add_argument('--release', action='store_true')
     parser.add_argument('--devkitpro', type=Path, default=None)
     args = parser.parse_args()
-    build = ROOT / 'build/switch2'
+    variant = 'switch2-release' if args.release else 'switch2'
+    build = ROOT / 'build' / variant
     name = 'dirt2_dx11_probe.nro' if args.probe else 'dirt2.nro'
     source = build / name
     cache = (build / 'CMakeCache.txt').read_text()
@@ -24,7 +27,7 @@ def main():
     data = source.read_bytes()
     if len(data) < 0x80 or data[0x10:0x14] != b'NRO0':
         raise SystemExit('Build output is not an NRO')
-    out = ROOT / 'build/package/switch2'
+    out = ROOT / 'build/package' / variant
     out.mkdir(parents=True, exist_ok=True)
     app = 'dirt2-switch2-gpu-test.nro' if args.probe else 'Dirt2.nro'
     manifest = {'target':'Switch 2', 'renderer':'D3D11 -> DXVK -> OunceVK',
@@ -33,6 +36,12 @@ def main():
         'hardware_tested':False, 'game_data_included':False}
     archive_path = next((line.split('=', 1)[1] for line in cache.splitlines()
         if line.startswith('DIRT2_SWITCH_GENERATED_ARCHIVE:') and '=' in line), '')
+    if args.release:
+        required = ('CMAKE_BUILD_TYPE:STRING=Release', 'DIRT2_SWITCH_RELEASE:BOOL=ON',
+                    'DIRT2_SWITCH2_PERFORMANCE:BOOL=ON')
+        if not archive_path or not all(item in cache.splitlines() for item in required):
+            raise SystemExit('Switch 2 release requires a performance archive and release configuration')
+        manifest['release'] = True
     if archive_path and not args.probe:
         cpu_archive = Path(archive_path)
         cpu_record = json.loads((cpu_archive.parent / 'manifest.json').read_text())
@@ -54,6 +63,10 @@ def main():
         'Requires your PC v1.1 data at sdmc:/switch/dirt2/Dirt 2\n'
         'Logs/settings: sdmc:/switch/dirt2; saves shared with switch/dirt2.\n'
         'Rendering, guest-memory permissions and gameplay require hardware testing.\n')
+    if args.release:
+        text = ('Dirt 2 by XITRIX for Switch 2\n'
+                'Launch with title takeover. Place your PC v1.1 data in sdmc:/switch/dirt2/Dirt 2.\n'
+                'This performance release ignores development overrides in env.txt.\n')
     (out / app).write_bytes(data)
     archive = out / ('DiRT2-switch2-gpu-test.zip' if args.probe else 'DiRT2-switch2.zip')
     with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as z:

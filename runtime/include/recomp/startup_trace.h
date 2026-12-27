@@ -1,7 +1,7 @@
 #pragma once
 // Durable startup checkpoints: direct writes avoid stdio allocation while the
 // virtual-memory manager is locked. Only Switch 2 bring-up uses this file.
-#if defined(__SWITCH2__)
+#if defined(__SWITCH2__) && !defined(DIRT2_SWITCH_RELEASE)
 #include <cstdio>
 #include <cstdint>
 #include <fcntl.h>

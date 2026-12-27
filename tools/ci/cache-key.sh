@@ -14,7 +14,13 @@ platform=${1:?platform}
     cat "$ANDROID_NDK_HOME/source.properties"
     "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/darwin-x86_64/bin/clang" --version
   fi
-  if [ "$platform" = switch ]; then /opt/devkitpro/devkitA64/bin/aarch64-none-elf-gcc --version; fi
+  if [ "$platform" = switch ] || [ "$platform" = switch2 ]; then
+    /opt/devkitpro/devkitA64/bin/aarch64-none-elf-gcc --version
+  fi
+  if [ "$platform" = switch2 ]; then
+    clang --version
+    echo "${OUNCE_DEVKIT_SHA256:?Missing Switch 2 SDK identity}"
+  fi
   git submodule status --recursive
   git ls-files -s third_party
   # Include uncommitted contents too, making local checks match CI hashing.

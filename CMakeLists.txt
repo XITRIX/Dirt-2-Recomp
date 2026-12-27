@@ -11,6 +11,14 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 find_program(CCACHE_PROGRAM ccache)
 if(CCACHE_PROGRAM)
+  execute_process(COMMAND "${CCACHE_PROGRAM}" --version RESULT_VARIABLE _ccache_result
+    OUTPUT_QUIET ERROR_QUIET)
+  if(NOT _ccache_result STREQUAL "0")
+    message(WARNING "Ignoring nonfunctional ccache: ${CCACHE_PROGRAM}")
+    set(CCACHE_PROGRAM "")
+  endif()
+endif()
+if(CCACHE_PROGRAM)
   set(CMAKE_C_COMPILER_LAUNCHER ${CCACHE_PROGRAM})
   set(CMAKE_CXX_COMPILER_LAUNCHER ${CCACHE_PROGRAM})
 endif()
@@ -28,6 +36,14 @@ if(DIRT2_BUILD_TOOLS)
   add_subdirectory(tools/recomp)
 endif()
 
+# Lifter differential tests against Unicorn (fetched unless a system copy is found).
+option(DIRT2_BUILD_TESTS "Build the lifter differential tests" OFF)
+if(DIRT2_BUILD_TESTS AND DIRT2_BUILD_TOOLS)
+  enable_testing()
+  add_subdirectory(tests/lifter)
+  add_subdirectory(tests/runtime)
+endif()
+
 # CI prepares the recompiler without configuring any target graphics/audio SDK.
 option(DIRT2_TOOLS_ONLY "Configure only host-side tools" OFF)
 if(DIRT2_TOOLS_ONLY)
@@ -37,14 +53,6 @@ if(DIRT2_TOOLS_ONLY)
   return()
 endif()
 
-# Lifter differential tests against Unicorn (fetched unless a system copy is found).
-option(DIRT2_BUILD_TESTS "Build the lifter differential tests" OFF)
-if(DIRT2_BUILD_TESTS AND DIRT2_BUILD_TOOLS)
-  enable_testing()
-  add_subdirectory(tests/lifter)
-  add_subdirectory(tests/runtime)
-endif()
-
 # Third-party libraries: built from pinned sources as static libraries, the
 # same way on every platform (tools/scripts/build_deps.sh, build_graphics.sh).
 # Each platform's inputs live in build/<component>/<platform>:
@@ -52,6 +60,16 @@ endif()
 # (on Switch, devkitPro's libnx and portlibs are the platform SDK).
 if(NINTENDO_SWITCH)
   set(DIRT2_SWITCH ON)
+  option(DIRT2_SWITCH_RELEASE "Build a performance NRO without development tooling" OFF)
+  if(DIRT2_SWITCH_RELEASE)
+    if(NOT CMAKE_BUILD_TYPE STREQUAL "Release" OR DIRT2_WATCH)
+      message(FATAL_ERROR "Switch release requires Release optimization with DIRT2_WATCH disabled")
+    endif()
+    add_compile_definitions(DIRT2_SWITCH_RELEASE=1 NDEBUG)
+    # Override the SDK's -g -O2 for native code. Lifted code retains its
+    # tested optimization level, memory ordering and floating-point semantics.
+    add_compile_options(-O3 -g0)
+  endif()
   if(NINTENDO_SWITCH2)
     set(DIRT2_SWITCH2 ON)
     set(DIRT2_PLATFORM switch2)
@@ -226,7 +244,7 @@ if(DIRT2_BUILD_WINE_D3D9_TESTS)
 endif()
 
 # The Switch 2 graphics diagnostic has no dependency on lifted game code.
-if(DIRT2_SWITCH2)
+if(DIRT2_SWITCH2 AND NOT DIRT2_SWITCH_RELEASE)
   include(platform/switch2/probe.cmake)
 endif()
 

@@ -1,4 +1,5 @@
 // kernel32: process, modules, environment, system information, time.
+#include "../debug_env.h"
 #include <unistd.h>
 #if defined(__SWITCH__)
 #include "../../platform/platform.h"
@@ -24,7 +25,7 @@ const std::string& guest_command_line() {
         std::string result = "\"" + kExePath + "\"";
         // The game's shipped example_benchmark.xml documents this native mode.
         // Opt-in only; the normal launcher, settings and save flow are unchanged.
-        if (const char* file = std::getenv("DIRT2_BENCHMARK_FILE"); file && *file) {
+        if (const char* file = shim::debug_env("DIRT2_BENCHMARK_FILE"); file && *file) {
             if (std::strlen(file) > 512 || std::strpbrk(file, "\"\r\n"))
                 rt::fatal("Invalid benchmark filename");
             result += " -benchmark \"" + std::string(file) + "\"";

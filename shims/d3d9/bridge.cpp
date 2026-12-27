@@ -11,6 +11,7 @@
 //   - the few structs holding pointers or HWNDs are copied and converted.
 // Lock/Unlock return guest-memory staging copies, since the game can only
 // address the 4 GB guest space.
+#include "../debug_env.h"
 #include <d3d9.h>
 #include "../input/touch_d3d9.h"
 
@@ -343,7 +344,7 @@ void dev_reset(X86* c) {
 // is usually SYSTEMMEM; push its persistent shadows into it first.
 void dev_update_texture(X86* c) {
     const Args a{c};
-    if (std::getenv("DIRT2_LOG_LOCKS")) rt::log("d3d9: UpdateTexture %08X -> %08X", a[1], a[2]);
+    if (shim::debug_env("DIRT2_LOG_LOCKS")) rt::log("d3d9: UpdateTexture %08X -> %08X", a[1], a[2]);
     auto* self = static_cast<IDirect3DDevice9*>(to_host(a[0]));
     flush_shadows(a[1]);
     c->eax = self ? uint32_t(self->UpdateTexture(static_cast<IDirect3DBaseTexture9*>(to_host(a[1])),
@@ -353,7 +354,7 @@ void dev_update_texture(X86* c) {
 }
 void dev_update_surface(X86* c) {
     const Args a{c};
-    if (std::getenv("DIRT2_LOG_LOCKS")) rt::log("d3d9: UpdateSurface %08X -> %08X", a[1], a[3]);
+    if (shim::debug_env("DIRT2_LOG_LOCKS")) rt::log("d3d9: UpdateSurface %08X -> %08X", a[1], a[3]);
     auto* self = static_cast<IDirect3DDevice9*>(to_host(a[0]));
     flush_shadows(a[1]);
     c->eax = self ? uint32_t(self->UpdateSurface(static_cast<IDirect3DSurface9*>(to_host(a[1])), a.ptr<const RECT>(2),
@@ -367,7 +368,7 @@ void dev_set_texture(X86* c) {
     const Args a{c};
     auto* self = static_cast<IDirect3DDevice9*>(to_host(a[0]));
     auto* tex = static_cast<IDirect3DBaseTexture9*>(to_host(a[2]));
-    static const bool log = std::getenv("DIRT2_LOG_LOCKS") != nullptr;
+    static const bool log = shim::debug_env("DIRT2_LOG_LOCKS") != nullptr;
     if (log && tex && tex->GetType() == D3DRTYPE_TEXTURE) {
         D3DSURFACE_DESC d{};
         static_cast<IDirect3DTexture9*>(tex)->GetLevelDesc(0, &d);
@@ -406,7 +407,7 @@ void dev_create_shader(X86* c) {
             proxy = SUCCEEDED(hr) ? wrap(sh) : 0;
         }
         if constexpr (Pixel) {
-            static const char* mark = std::getenv("DIRT2_WATCH_PS_CONST");
+            static const char* mark = shim::debug_env("DIRT2_WATCH_PS_CONST");
             if (mark && proxy) {
                 const uint32_t len = shader_length(reinterpret_cast<const uint32_t*>(code)) * 4;
                 const char* b = reinterpret_cast<const char*>(code);
@@ -416,7 +417,7 @@ void dev_create_shader(X86* c) {
                 }
             }
         }
-        static const char* dir = std::getenv("DIRT2_DUMP_SHADERS");
+        static const char* dir = shim::debug_env("DIRT2_DUMP_SHADERS");
         if (dir && proxy) {
             char path[512];
             std::snprintf(path, sizeof path, "%s/%s_%08X.dxso", dir, Pixel ? "ps" : "vs", proxy);
@@ -457,12 +458,16 @@ std::string g_manual_dir;
 bool g_manual_errors = false;
 
 uint32_t dump_frame() {
-    static const uint32_t f = std::getenv("DIRT2_FRAME_DUMP") ? uint32_t(std::atoi(std::getenv("DIRT2_FRAME_DUMP"))) : 0;
+    static const uint32_t f = shim::debug_env("DIRT2_FRAME_DUMP") ? uint32_t(std::atoi(shim::debug_env("DIRT2_FRAME_DUMP"))) : 0;
     return f;
 }
 
 bool dumping_frame() {
+#if defined(DIRT2_SWITCH_RELEASE)
+    return false;
+#else
     return shim::gpu_dump_active() || (dump_frame() && g_present_count + 1 == dump_frame());
+#endif
 }
 
 void arm_manual_dump(uint32_t presented) {
@@ -756,7 +761,7 @@ void dev_set_pixel_shader(X86* c) {
     const Args a{c};
     g_cur_ps = a[1];
     auto* self = static_cast<IDirect3DDevice9*>(to_host(a[0]));
-    static const bool log = std::getenv("DIRT2_LOG_LOCKS") != nullptr;
+    static const bool log = shim::debug_env("DIRT2_LOG_LOCKS") != nullptr;
     if (log) rt::log("d3d9: SetPixelShader(%08X)", a[1]);
     c->eax = self ? uint32_t(self->SetPixelShader(static_cast<IDirect3DPixelShader9*>(to_host(a[1])))) : uint32_t(D3DERR_INVALIDCALL);
     c->esp += 4 * 3;
@@ -991,7 +996,7 @@ void dev_create_texture(X86* c) {
     const uint32_t proxy = SUCCEEDED(hr) ? wrap(t) : 0;
     if (a[7]) wr32(a[7], proxy);
     if (a[8]) wr32(a[8], 0);
-    static const bool log = std::getenv("DIRT2_LOG_LOCKS") != nullptr;
+    static const bool log = shim::debug_env("DIRT2_LOG_LOCKS") != nullptr;
     if (log && (a[4] & D3DUSAGE_DYNAMIC))
         rt::log("d3d9: CreateTexture %ux%u levels %u usage %X fmt %u pool %u shared %08X -> %08X hr %08X (thread %u)", a[1], a[2],
                 a[3], a[4], a[5], a[6], a[8], proxy, uint32_t(hr), rt::current_thread_id());
@@ -1129,10 +1134,10 @@ void d3d_get_adapter_monitor(X86* c) {
 // Debug: DIRT2_SCREENSHOT_DIR=<dir> [DIRT2_SCREENSHOT_EVERY=<n>] saves the back
 // buffer as BMP every n presents; frame rate is logged every 300 presents.
 void capture_back_buffer(IDirect3DDevice9* dev, uint32_t frame, const char* manual_path = nullptr) {
-    static const char* dir = std::getenv("DIRT2_SCREENSHOT_DIR");
-    static const uint32_t every = std::getenv("DIRT2_SCREENSHOT_EVERY") ? std::atoi(std::getenv("DIRT2_SCREENSHOT_EVERY")) : 120;
-    static const uint32_t from = std::getenv("DIRT2_SCREENSHOT_FROM") ? std::atoi(std::getenv("DIRT2_SCREENSHOT_FROM")) : 0;
-    static const uint32_t count = std::getenv("DIRT2_SCREENSHOT_COUNT") ? std::atoi(std::getenv("DIRT2_SCREENSHOT_COUNT")) : 0;
+    static const char* dir = shim::debug_env("DIRT2_SCREENSHOT_DIR");
+    static const uint32_t every = shim::debug_env("DIRT2_SCREENSHOT_EVERY") ? std::atoi(shim::debug_env("DIRT2_SCREENSHOT_EVERY")) : 120;
+    static const uint32_t from = shim::debug_env("DIRT2_SCREENSHOT_FROM") ? std::atoi(shim::debug_env("DIRT2_SCREENSHOT_FROM")) : 0;
+    static const uint32_t count = shim::debug_env("DIRT2_SCREENSHOT_COUNT") ? std::atoi(shim::debug_env("DIRT2_SCREENSHOT_COUNT")) : 0;
     if (!manual_path && (!dir || !every || frame < from || frame % every)) return;
     if (!manual_path && count && frame >= from + count * every) return;
     static const bool made = [] {
@@ -1189,6 +1194,7 @@ void dev_present(X86* c) {
     platform::gpu_checkpoint();  // no GPU work while the app is in the background
     const Args a{c};
     auto* self = static_cast<IDirect3DDevice9*>(to_host(a[0]));
+#if !defined(DIRT2_SWITCH_RELEASE)
     static std::atomic<uint32_t> frames{0};
     static auto t0 = std::chrono::steady_clock::now();
     const uint32_t frame = ++frames;
@@ -1219,7 +1225,7 @@ void dev_present(X86* c) {
         capture_back_buffer(self, frame, (g_manual_dir + "/live.bmp").c_str());
     if (self) capture_back_buffer(self, frame);
     if (frame == 1) rt::log("d3d9: first Present");
-    static const bool log_present = std::getenv("DIRT2_LOG_PRESENT") != nullptr;
+    static const bool log_present = shim::debug_env("DIRT2_LOG_PRESENT") != nullptr;
     if (log_present) {
         static std::mutex mu;
         static std::map<uint32_t, uint32_t> per_thread;
@@ -1240,7 +1246,7 @@ void dev_present(X86* c) {
         }
     }
 #ifdef __SWITCH__
-    static const bool log_perf = std::getenv("DIRT2_DEKO_LOG_PERF") != nullptr;
+    static const bool log_perf = shim::debug_env("DIRT2_DEKO_LOG_PERF") != nullptr;
 #else
     constexpr bool log_perf = true;
 #endif
@@ -1249,6 +1255,7 @@ void dev_present(X86* c) {
         rt::log("d3d9: %u presents, %.1f fps", frame, 300.0 / std::chrono::duration<double>(now - t0).count());
         t0 = now;
     }
+#endif
 #ifdef DIRT2_TOUCH_CONTROLLER
     if (self) platform::touch::present_d3d9(self);
 #endif
@@ -1261,7 +1268,7 @@ void dev_present(X86* c) {
 void swap_present(X86* c) {
     platform::gpu_checkpoint();
     const Args a{c};
-    if (std::getenv("DIRT2_LOG_PRESENT")) rt::log("d3d9: SwapChain::Present by t%u (caller %08X)", rt::current_thread_id(), rd32(c->esp));
+    if (shim::debug_env("DIRT2_LOG_PRESENT")) rt::log("d3d9: SwapChain::Present by t%u (caller %08X)", rt::current_thread_id(), rd32(c->esp));
     auto* self = static_cast<IDirect3DSwapChain9*>(to_host(a[0]));
 #ifdef DIRT2_TOUCH_CONTROLLER
     if (self) {
@@ -1456,7 +1463,7 @@ HRESULT lock_rect(uint32_t proxy, uint32_t sub, uint32_t guest_lr, const D3DSURF
         s.persistent = true;
     }
     const uint32_t g = begin_staging(s, lr.pBits, flags);
-    if (std::getenv("DIRT2_LOG_LUM") && desc.Format == D3DFMT_A16B16G16R16F && desc.Width == 1 && desc.Height == 1) {
+    if (shim::debug_env("DIRT2_LOG_LUM") && desc.Format == D3DFMT_A16B16G16R16F && desc.Width == 1 && desc.Height == 1) {
         uint16_t h[4];
         std::memcpy(h, rt::host_ptr(g), 8);
         auto f16 = [](uint16_t v) {
@@ -1466,7 +1473,7 @@ HRESULT lock_rect(uint32_t proxy, uint32_t sub, uint32_t guest_lr, const D3DSURF
         };
         rt::log("d3d9: luminance readback %08X: %g %g %g %g", proxy, f16(h[0]), f16(h[1]), f16(h[2]), f16(h[3]));
     }
-    static const bool log_locks = std::getenv("DIRT2_LOG_LOCKS") != nullptr;
+    static const bool log_locks = shim::debug_env("DIRT2_LOG_LOCKS") != nullptr;
     if (log_locks)
         rt::log("d3d9: lock %08X/%X %ux%u fmt %u pool %u usage %X flags %X -> %08X pitch %u%s", proxy, sub, desc.Width,
                 desc.Height, desc.Format, desc.Pool, desc.Usage, flags, g, s.row_pitch, s.persistent ? " (persistent)" : "");
@@ -1491,7 +1498,7 @@ HRESULT unlock_sub(uint32_t proxy, uint32_t sub, UnlockFn&& unlock) {
             return h;
         }
         if (it != g_locks.end()) {
-            if (std::getenv("DIRT2_LOG_LOCKS") && it->second.row_pitch >= 1024) {
+            if (shim::debug_env("DIRT2_LOG_LOCKS") && it->second.row_pitch >= 1024) {
                 const Staging& st = it->second;
                 uint64_t sum = 0;
                 for (uint32_t x = 0; x < st.row_bytes; ++x) sum += rd8(st.guest + (st.rows / 4) * st.row_pitch + x);
@@ -1549,7 +1556,7 @@ void tex_unlock(X86* c) {
     auto* self = static_cast<IDirect3DTexture9*>(to_host(a[0]));
     c->eax = self ? uint32_t(unlock_sub(a[0], a[1], [&] { return self->UnlockRect(a[1]); })) : uint32_t(D3DERR_INVALIDCALL);
     static int dbg = 0;
-    if (self && std::getenv("DIRT2_LOG_LOCKS") && dbg < 12) {
+    if (self && shim::debug_env("DIRT2_LOG_LOCKS") && dbg < 12) {
         D3DSURFACE_DESC d{};
         self->GetLevelDesc(a[1], &d);
         if (d.Format == D3DFMT_L8 && d.Width >= 1024) {

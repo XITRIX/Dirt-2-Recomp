@@ -55,9 +55,22 @@
 // Proxies
 // ---------------------------------------------------------------------------
 
+#if defined(DIRT2_PRESELECT_COM_COUNTERS)
+// Global vtable descriptions are built before env.txt is read. Choose the
+// counter wrapper only when the guest vtable is actually installed.
+inline bool count_calls();
+struct BridgeSlot {
+    recomp_fn direct, counted;
+    constexpr BridgeSlot(recomp_fn fn, recomp_fn instrumented = nullptr) : direct(fn), counted(instrumented) {}
+    operator recomp_fn() const { return counted && count_calls() ? counted : direct; }
+};
+#else
+using BridgeSlot = recomp_fn;
+#endif
+
 struct VTableDesc {
     const char* name;
-    const recomp_fn* fns;
+    const BridgeSlot* fns;
     uint32_t count;
 };
 template <typename I>
@@ -118,15 +131,27 @@ bool proxy_cache_enabled() {
     static const bool enabled = [] { const char* e = std::getenv("DIRT2_COM_CACHE"); return e && e[0] == '1'; }();
     return enabled;
 }
+#if defined(__SWITCH2__)
+// Keep the expanded working set off libounce's fixed-size thread stacks.
+// The 2,048-entry cache still missed ~530 times/frame in steady racing.
+// Budget 64 KiB per participating thread and keep the initialization
+// guard and option check off the common hit path.
+using SwitchProxyCache = ProxyLookupCache<IUnknown*, 4096>;
+thread_local SwitchProxyCache* active_proxy_cache = nullptr;
+SwitchProxyCache& proxy_cache() {
+    static thread_local auto cache = std::make_unique<SwitchProxyCache>();
+    return *cache;
+}
+#else
 ProxyLookupCache<IUnknown*>& proxy_cache() {
     static thread_local ProxyLookupCache<IUnknown*> cache;
     return cache;
 }
-IUnknown* to_host(uint32_t guest) {
-    if (!guest) return nullptr;
-    auto* cache = proxy_cache_enabled() ? &proxy_cache() : nullptr;
-    if (cache)
-        if (auto* host = cache->find(guest, g_proxy_generation.load(std::memory_order_acquire))) return host;
+#endif
+#if defined(__SWITCH2__)
+[[gnu::noinline]]
+#endif
+IUnknown* lookup_proxy(uint32_t guest, decltype(&proxy_cache()) cache) {
     std::lock_guard lk(g_mu);
     auto it = g_by_guest.find(guest);
     if (it == g_by_guest.end()) {
@@ -135,6 +160,35 @@ IUnknown* to_host(uint32_t guest) {
     }
     if (cache) cache->put(guest, g_proxy_generation.load(std::memory_order_relaxed), it->second.host);
     return it->second.host;
+}
+
+template<bool Receiver>
+IUnknown* resolve_proxy(uint32_t guest) {
+    if (!guest) return nullptr;
+#if defined(__SWITCH2__)
+    auto* cache = active_proxy_cache;
+    if (!cache) [[unlikely]] {
+        if (!proxy_cache_enabled()) return lookup_proxy(guest, nullptr);
+        active_proxy_cache = cache = &proxy_cache();
+    }
+#else
+    auto* cache = proxy_cache_enabled() ? &proxy_cache() : nullptr;
+#endif
+    if (cache) {
+        const auto generation = g_proxy_generation.load(std::memory_order_acquire);
+        auto* host = Receiver ? cache->find_receiver(guest, generation) : cache->find(guest, generation);
+        if (host) return host;
+    }
+    return lookup_proxy(guest, cache);
+}
+
+inline IUnknown* to_host(uint32_t guest) { return resolve_proxy<false>(guest); }
+inline IUnknown* to_receiver(uint32_t guest) {
+#if defined(__SWITCH2__) && defined(DIRT2_D3D11_DXVK)
+    return resolve_proxy<true>(guest);
+#else
+    return to_host(guest);
+#endif
 }
 
 void forget(uint32_t guest) {
@@ -273,9 +327,9 @@ struct ArrayArg<I* const*> {
     PointerArray<I*> v;
     I* const* get() {
         if (!s) return nullptr;
-        v.resize(n);
-        for (uint32_t i = 0; i < n; ++i) v[i] = static_cast<I*>(to_host(rd32(s + 4 * i)));
-        return v.data();
+        auto* out = v.resize(n);
+        for (uint32_t i = 0; i < n; ++i) out[i] = static_cast<I*>(to_host(rd32(s + 4 * i)));
+        return out;
     }
     void done() {}
 };
@@ -382,7 +436,7 @@ struct BridgeImpl<R (C::*)(A...), M> {
 
     template <size_t... I>
     static void run(X86* c, std::index_sequence<I...>) {
-        C* self = static_cast<C*>(to_host(rd32(c->esp + 4)));
+        C* self = static_cast<C*>(to_receiver(rd32(c->esp + 4)));
         std::tuple<arg_t<I>...> args{make<I>(c)...};
         // IID outs read the IID argument just before them.
         (
@@ -483,7 +537,13 @@ void counted(X86* c) {
     F(c);
 }
 
+#if defined(DIRT2_SWITCH_RELEASE)
+#define SLOT(I, M) Select<&I::M>::fn
+#elif defined(DIRT2_PRESELECT_COM_COUNTERS)
+#define SLOT(I, M) BridgeSlot{Select<&I::M>::fn, &counted<SlotName(#I "::" #M), Select<&I::M>::fn>}
+#else
 #define SLOT(I, M) &counted<SlotName(#I "::" #M), Select<&I::M>::fn>
+#endif
 
 
 // ---- IUnknown ----

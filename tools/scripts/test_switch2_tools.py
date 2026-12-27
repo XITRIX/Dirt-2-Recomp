@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -78,6 +79,46 @@ class Switch2Tools(unittest.TestCase):
                     self.assertTrue(manifest['cpu_variant']['tso'])
                 archive.write_bytes(b'changed after validation')
                 with self.assertRaisesRegex(SystemExit,'CPU archive hash'):
+                    package.main()
+
+    def test_release_checks_all_titles_and_rejects_debug_features(self):
+        spec = importlib.util.spec_from_file_location('release', SCRIPTS.parent/'ci/verify_switch_release.py')
+        release = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(release)
+        nro = bytearray(0x4100)
+        nro[16:20] = b'NRO0'
+        struct.pack_into('<I', nro, 0x18, 0x80)
+        nro[0x80:0x84] = b'ASET'
+        struct.pack_into('<QQ', nro, 0x80+24, 0x80, 0x4000)
+        struct.pack_into('<I', nro, 0x100+0x302c, 1)
+        nro[0x100:0x106] = b'Dirt 2'
+        nro[0x300:0x306] = b'XITRIX'
+        release.verify_nro(nro)
+        for marker in (b'/env.txt', b'perf-shadow:', b'startup-stage.log', b'dxvk-switch.log'):
+            with self.subTest(marker=marker), self.assertRaisesRegex(SystemExit, 'Development feature'):
+                release.verify_nro(nro + marker)
+        nro[0x400:0x406] = b'Dirt 2'
+        with self.assertRaisesRegex(SystemExit, 'slot 1'):
+            release.verify_nro(nro)
+        nro[0x600:0x606] = b'XITRIX'
+        release.verify_nro(nro)
+        struct.pack_into('<I', nro, 0x100+0x302c, 7)
+        with self.assertRaisesRegex(SystemExit, 'slot 2'):
+            release.verify_nro(nro)
+
+    def test_release_cannot_package_the_development_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build = root/'build/switch2-release'
+            build.mkdir(parents=True)
+            (build/'CMakeCache.txt').write_text(
+                'CMAKE_TOOLCHAIN_FILE:FILEPATH=/sdk/libounce/cmake/Switch2.cmake\n'
+                'CMAKE_BUILD_TYPE:STRING=RelWithDebInfo\n')
+            nro = bytearray(128)
+            nro[16:20] = b'NRO0'
+            (build/'dirt2.nro').write_bytes(nro)
+            with patch.object(package, 'ROOT', root), patch.object(sys, 'argv', ['package', '--release']):
+                with self.assertRaisesRegex(SystemExit, 'release requires'):
                     package.main()
 
     def test_wrong_toolchain_and_invalid_output_are_rejected(self):

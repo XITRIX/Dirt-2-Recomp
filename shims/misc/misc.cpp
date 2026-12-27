@@ -1,5 +1,6 @@
 // advapi32, shell32, shlwapi, version, ole32, oleaut32, imagehlp, crypt32,
 // wintrust, winmm: the small DLLs.
+#include "../debug_env.h"
 #include <sys/stat.h>
 
 #include <chrono>
@@ -27,7 +28,7 @@ std::map<uint32_t, std::string> g_open;     // HKEY -> path
 uint32_t g_next_key = 0x1100;
 
 bool reg_trace() {
-    static const bool on = std::getenv("DIRT2_LOG_REG") != nullptr;
+    static const bool on = shim::debug_env("DIRT2_LOG_REG") != nullptr;
     return on;
 }
 

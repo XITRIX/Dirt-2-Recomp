@@ -52,6 +52,12 @@ def main():
             for patch in PATCHES:
                 subprocess.run([sys.executable, str(ROOT / 'tools/scripts/apply_source_patch.py'), str(DEST), str(patch)], check=True)
         marker.write_text(stamp)
+    # The static port patches are shared with Android. Apply the logging
+    # change only to Horizon, including already prepared development trees.
+    release_patch = ROOT / 'third_party/patches/dxvk-horizon/0001-release-logging.patch'
+    apply = [sys.executable, str(ROOT / 'tools/scripts/apply_source_patch.py'), str(DEST), str(release_patch)]
+    if subprocess.run([*apply, '--reverse-check'], capture_output=True).returncode:
+        subprocess.run(apply, check=True)
     flags = ['-march=armv8-a+crc+crypto', '-mtune=cortex-a57', '-mtp=soft', '-ftls-model=local-exec',
              '-ffunction-sections', '-fdata-sections', '-D__SWITCH__',
              '-I' + str(DEPS / 'include'), '-I' + str(NX_ROOT / 'include')]

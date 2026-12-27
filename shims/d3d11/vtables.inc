@@ -98,7 +98,7 @@ ARRAY_PARAMS(ID3D11DeviceContext, CSGetSamplers, {2, 1})
 ARRAY_PARAMS(ID3D11DeviceContext, CSGetConstantBuffers, {2, 1})
 
 // IDXGIObject: 7 methods
-static const recomp_fn vt_IDXGIObject[] = {
+static const BridgeSlot vt_IDXGIObject[] = {
     &QI<IDXGIObject>, &AddRefB<IDXGIObject>, &ReleaseB<IDXGIObject>,
     SLOT(IDXGIObject, SetPrivateData),
     SLOT(IDXGIObject, SetPrivateDataInterface),
@@ -111,7 +111,7 @@ template <> const VTableDesc& vtable_desc<IDXGIObject>() {
 }
 
 // IDXGIDeviceSubObject: 8 methods
-static const recomp_fn vt_IDXGIDeviceSubObject[] = {
+static const BridgeSlot vt_IDXGIDeviceSubObject[] = {
     &QI<IDXGIDeviceSubObject>, &AddRefB<IDXGIDeviceSubObject>, &ReleaseB<IDXGIDeviceSubObject>,
     SLOT(IDXGIDeviceSubObject, SetPrivateData),
     SLOT(IDXGIDeviceSubObject, SetPrivateDataInterface),
@@ -125,7 +125,7 @@ template <> const VTableDesc& vtable_desc<IDXGIDeviceSubObject>() {
 }
 
 // IDXGIResource: 12 methods
-static const recomp_fn vt_IDXGIResource[] = {
+static const BridgeSlot vt_IDXGIResource[] = {
     &QI<IDXGIResource>, &AddRefB<IDXGIResource>, &ReleaseB<IDXGIResource>,
     SLOT(IDXGIResource, SetPrivateData),
     SLOT(IDXGIResource, SetPrivateDataInterface),
@@ -143,7 +143,7 @@ template <> const VTableDesc& vtable_desc<IDXGIResource>() {
 }
 
 // IDXGIKeyedMutex: 10 methods
-static const recomp_fn vt_IDXGIKeyedMutex[] = {
+static const BridgeSlot vt_IDXGIKeyedMutex[] = {
     &QI<IDXGIKeyedMutex>, &AddRefB<IDXGIKeyedMutex>, &ReleaseB<IDXGIKeyedMutex>,
     SLOT(IDXGIKeyedMutex, SetPrivateData),
     SLOT(IDXGIKeyedMutex, SetPrivateDataInterface),
@@ -159,7 +159,7 @@ template <> const VTableDesc& vtable_desc<IDXGIKeyedMutex>() {
 }
 
 // IDXGISurface: 11 methods
-static const recomp_fn vt_IDXGISurface[] = {
+static const BridgeSlot vt_IDXGISurface[] = {
     &QI<IDXGISurface>, &AddRefB<IDXGISurface>, &ReleaseB<IDXGISurface>,
     SLOT(IDXGISurface, SetPrivateData),
     SLOT(IDXGISurface, SetPrivateDataInterface),
@@ -176,7 +176,7 @@ template <> const VTableDesc& vtable_desc<IDXGISurface>() {
 }
 
 // IDXGISurface1: 13 methods
-static const recomp_fn vt_IDXGISurface1[] = {
+static const BridgeSlot vt_IDXGISurface1[] = {
     &QI<IDXGISurface1>, &AddRefB<IDXGISurface1>, &ReleaseB<IDXGISurface1>,
     SLOT(IDXGISurface1, SetPrivateData),
     SLOT(IDXGISurface1, SetPrivateDataInterface),
@@ -195,7 +195,7 @@ template <> const VTableDesc& vtable_desc<IDXGISurface1>() {
 }
 
 // IDXGIOutput: 19 methods
-static const recomp_fn vt_IDXGIOutput[] = {
+static const BridgeSlot vt_IDXGIOutput[] = {
     &QI<IDXGIOutput>, &AddRefB<IDXGIOutput>, &ReleaseB<IDXGIOutput>,
     SLOT(IDXGIOutput, SetPrivateData),
     SLOT(IDXGIOutput, SetPrivateDataInterface),
@@ -220,7 +220,7 @@ template <> const VTableDesc& vtable_desc<IDXGIOutput>() {
 }
 
 // IDXGIAdapter: 10 methods
-static const recomp_fn vt_IDXGIAdapter[] = {
+static const BridgeSlot vt_IDXGIAdapter[] = {
     &QI<IDXGIAdapter>, &AddRefB<IDXGIAdapter>, &ReleaseB<IDXGIAdapter>,
     SLOT(IDXGIAdapter, SetPrivateData),
     SLOT(IDXGIAdapter, SetPrivateDataInterface),
@@ -236,7 +236,7 @@ template <> const VTableDesc& vtable_desc<IDXGIAdapter>() {
 }
 
 // IDXGISwapChain: 18 methods
-static const recomp_fn vt_IDXGISwapChain[] = {
+static const BridgeSlot vt_IDXGISwapChain[] = {
     &QI<IDXGISwapChain>, &AddRefB<IDXGISwapChain>, &ReleaseB<IDXGISwapChain>,
     SLOT(IDXGISwapChain, SetPrivateData),
     SLOT(IDXGISwapChain, SetPrivateDataInterface),
@@ -260,7 +260,7 @@ template <> const VTableDesc& vtable_desc<IDXGISwapChain>() {
 }
 
 // IDXGIFactory: 12 methods
-static const recomp_fn vt_IDXGIFactory[] = {
+static const BridgeSlot vt_IDXGIFactory[] = {
     &QI<IDXGIFactory>, &AddRefB<IDXGIFactory>, &ReleaseB<IDXGIFactory>,
     SLOT(IDXGIFactory, SetPrivateData),
     SLOT(IDXGIFactory, SetPrivateDataInterface),
@@ -278,7 +278,7 @@ template <> const VTableDesc& vtable_desc<IDXGIFactory>() {
 }
 
 // IDXGIDevice: 12 methods
-static const recomp_fn vt_IDXGIDevice[] = {
+static const BridgeSlot vt_IDXGIDevice[] = {
     &QI<IDXGIDevice>, &AddRefB<IDXGIDevice>, &ReleaseB<IDXGIDevice>,
     SLOT(IDXGIDevice, SetPrivateData),
     SLOT(IDXGIDevice, SetPrivateDataInterface),
@@ -296,7 +296,7 @@ template <> const VTableDesc& vtable_desc<IDXGIDevice>() {
 }
 
 // IDXGIAdapter1: 11 methods
-static const recomp_fn vt_IDXGIAdapter1[] = {
+static const BridgeSlot vt_IDXGIAdapter1[] = {
     &QI<IDXGIAdapter1>, &AddRefB<IDXGIAdapter1>, &ReleaseB<IDXGIAdapter1>,
     SLOT(IDXGIAdapter1, SetPrivateData),
     SLOT(IDXGIAdapter1, SetPrivateDataInterface),
@@ -313,7 +313,7 @@ template <> const VTableDesc& vtable_desc<IDXGIAdapter1>() {
 }
 
 // IDXGIDevice1: 14 methods
-static const recomp_fn vt_IDXGIDevice1[] = {
+static const BridgeSlot vt_IDXGIDevice1[] = {
     &QI<IDXGIDevice1>, &AddRefB<IDXGIDevice1>, &ReleaseB<IDXGIDevice1>,
     SLOT(IDXGIDevice1, SetPrivateData),
     SLOT(IDXGIDevice1, SetPrivateDataInterface),
@@ -333,7 +333,7 @@ template <> const VTableDesc& vtable_desc<IDXGIDevice1>() {
 }
 
 // IDXGIFactory1: 14 methods
-static const recomp_fn vt_IDXGIFactory1[] = {
+static const BridgeSlot vt_IDXGIFactory1[] = {
     &QI<IDXGIFactory1>, &AddRefB<IDXGIFactory1>, &ReleaseB<IDXGIFactory1>,
     SLOT(IDXGIFactory1, SetPrivateData),
     SLOT(IDXGIFactory1, SetPrivateDataInterface),
@@ -353,7 +353,7 @@ template <> const VTableDesc& vtable_desc<IDXGIFactory1>() {
 }
 
 // ID3D11DeviceChild: 7 methods
-static const recomp_fn vt_ID3D11DeviceChild[] = {
+static const BridgeSlot vt_ID3D11DeviceChild[] = {
     &QI<ID3D11DeviceChild>, &AddRefB<ID3D11DeviceChild>, &ReleaseB<ID3D11DeviceChild>,
     SLOT(ID3D11DeviceChild, GetDevice),
     SLOT(ID3D11DeviceChild, GetPrivateData),
@@ -366,7 +366,7 @@ template <> const VTableDesc& vtable_desc<ID3D11DeviceChild>() {
 }
 
 // ID3D11Asynchronous: 8 methods
-static const recomp_fn vt_ID3D11Asynchronous[] = {
+static const BridgeSlot vt_ID3D11Asynchronous[] = {
     &QI<ID3D11Asynchronous>, &AddRefB<ID3D11Asynchronous>, &ReleaseB<ID3D11Asynchronous>,
     SLOT(ID3D11Asynchronous, GetDevice),
     SLOT(ID3D11Asynchronous, GetPrivateData),
@@ -380,7 +380,7 @@ template <> const VTableDesc& vtable_desc<ID3D11Asynchronous>() {
 }
 
 // ID3D11Query: 9 methods
-static const recomp_fn vt_ID3D11Query[] = {
+static const BridgeSlot vt_ID3D11Query[] = {
     &QI<ID3D11Query>, &AddRefB<ID3D11Query>, &ReleaseB<ID3D11Query>,
     SLOT(ID3D11Query, GetDevice),
     SLOT(ID3D11Query, GetPrivateData),
@@ -395,7 +395,7 @@ template <> const VTableDesc& vtable_desc<ID3D11Query>() {
 }
 
 // ID3D11Resource: 10 methods
-static const recomp_fn vt_ID3D11Resource[] = {
+static const BridgeSlot vt_ID3D11Resource[] = {
     &QI<ID3D11Resource>, &AddRefB<ID3D11Resource>, &ReleaseB<ID3D11Resource>,
     SLOT(ID3D11Resource, GetDevice),
     SLOT(ID3D11Resource, GetPrivateData),
@@ -411,7 +411,7 @@ template <> const VTableDesc& vtable_desc<ID3D11Resource>() {
 }
 
 // ID3D11View: 8 methods
-static const recomp_fn vt_ID3D11View[] = {
+static const BridgeSlot vt_ID3D11View[] = {
     &QI<ID3D11View>, &AddRefB<ID3D11View>, &ReleaseB<ID3D11View>,
     SLOT(ID3D11View, GetDevice),
     SLOT(ID3D11View, GetPrivateData),
@@ -425,7 +425,7 @@ template <> const VTableDesc& vtable_desc<ID3D11View>() {
 }
 
 // ID3D11BlendState: 8 methods
-static const recomp_fn vt_ID3D11BlendState[] = {
+static const BridgeSlot vt_ID3D11BlendState[] = {
     &QI<ID3D11BlendState>, &AddRefB<ID3D11BlendState>, &ReleaseB<ID3D11BlendState>,
     SLOT(ID3D11BlendState, GetDevice),
     SLOT(ID3D11BlendState, GetPrivateData),
@@ -439,7 +439,7 @@ template <> const VTableDesc& vtable_desc<ID3D11BlendState>() {
 }
 
 // ID3D11Buffer: 11 methods
-static const recomp_fn vt_ID3D11Buffer[] = {
+static const BridgeSlot vt_ID3D11Buffer[] = {
     &QI<ID3D11Buffer>, &AddRefB<ID3D11Buffer>, &ReleaseB<ID3D11Buffer>,
     SLOT(ID3D11Buffer, GetDevice),
     SLOT(ID3D11Buffer, GetPrivateData),
@@ -456,7 +456,7 @@ template <> const VTableDesc& vtable_desc<ID3D11Buffer>() {
 }
 
 // ID3D11ClassInstance: 11 methods
-static const recomp_fn vt_ID3D11ClassInstance[] = {
+static const BridgeSlot vt_ID3D11ClassInstance[] = {
     &QI<ID3D11ClassInstance>, &AddRefB<ID3D11ClassInstance>, &ReleaseB<ID3D11ClassInstance>,
     SLOT(ID3D11ClassInstance, GetDevice),
     SLOT(ID3D11ClassInstance, GetPrivateData),
@@ -473,7 +473,7 @@ template <> const VTableDesc& vtable_desc<ID3D11ClassInstance>() {
 }
 
 // ID3D11ClassLinkage: 9 methods
-static const recomp_fn vt_ID3D11ClassLinkage[] = {
+static const BridgeSlot vt_ID3D11ClassLinkage[] = {
     &QI<ID3D11ClassLinkage>, &AddRefB<ID3D11ClassLinkage>, &ReleaseB<ID3D11ClassLinkage>,
     SLOT(ID3D11ClassLinkage, GetDevice),
     SLOT(ID3D11ClassLinkage, GetPrivateData),
@@ -488,7 +488,7 @@ template <> const VTableDesc& vtable_desc<ID3D11ClassLinkage>() {
 }
 
 // ID3D11CommandList: 8 methods
-static const recomp_fn vt_ID3D11CommandList[] = {
+static const BridgeSlot vt_ID3D11CommandList[] = {
     &QI<ID3D11CommandList>, &AddRefB<ID3D11CommandList>, &ReleaseB<ID3D11CommandList>,
     SLOT(ID3D11CommandList, GetDevice),
     SLOT(ID3D11CommandList, GetPrivateData),
@@ -502,7 +502,7 @@ template <> const VTableDesc& vtable_desc<ID3D11CommandList>() {
 }
 
 // ID3D11ComputeShader: 7 methods
-static const recomp_fn vt_ID3D11ComputeShader[] = {
+static const BridgeSlot vt_ID3D11ComputeShader[] = {
     &QI<ID3D11ComputeShader>, &AddRefB<ID3D11ComputeShader>, &ReleaseB<ID3D11ComputeShader>,
     SLOT(ID3D11ComputeShader, GetDevice),
     SLOT(ID3D11ComputeShader, GetPrivateData),
@@ -515,7 +515,7 @@ template <> const VTableDesc& vtable_desc<ID3D11ComputeShader>() {
 }
 
 // ID3D11Counter: 9 methods
-static const recomp_fn vt_ID3D11Counter[] = {
+static const BridgeSlot vt_ID3D11Counter[] = {
     &QI<ID3D11Counter>, &AddRefB<ID3D11Counter>, &ReleaseB<ID3D11Counter>,
     SLOT(ID3D11Counter, GetDevice),
     SLOT(ID3D11Counter, GetPrivateData),
@@ -530,7 +530,7 @@ template <> const VTableDesc& vtable_desc<ID3D11Counter>() {
 }
 
 // ID3D11DepthStencilState: 8 methods
-static const recomp_fn vt_ID3D11DepthStencilState[] = {
+static const BridgeSlot vt_ID3D11DepthStencilState[] = {
     &QI<ID3D11DepthStencilState>, &AddRefB<ID3D11DepthStencilState>, &ReleaseB<ID3D11DepthStencilState>,
     SLOT(ID3D11DepthStencilState, GetDevice),
     SLOT(ID3D11DepthStencilState, GetPrivateData),
@@ -544,7 +544,7 @@ template <> const VTableDesc& vtable_desc<ID3D11DepthStencilState>() {
 }
 
 // ID3D11DepthStencilView: 9 methods
-static const recomp_fn vt_ID3D11DepthStencilView[] = {
+static const BridgeSlot vt_ID3D11DepthStencilView[] = {
     &QI<ID3D11DepthStencilView>, &AddRefB<ID3D11DepthStencilView>, &ReleaseB<ID3D11DepthStencilView>,
     SLOT(ID3D11DepthStencilView, GetDevice),
     SLOT(ID3D11DepthStencilView, GetPrivateData),
@@ -559,7 +559,7 @@ template <> const VTableDesc& vtable_desc<ID3D11DepthStencilView>() {
 }
 
 // ID3D11DomainShader: 7 methods
-static const recomp_fn vt_ID3D11DomainShader[] = {
+static const BridgeSlot vt_ID3D11DomainShader[] = {
     &QI<ID3D11DomainShader>, &AddRefB<ID3D11DomainShader>, &ReleaseB<ID3D11DomainShader>,
     SLOT(ID3D11DomainShader, GetDevice),
     SLOT(ID3D11DomainShader, GetPrivateData),
@@ -572,7 +572,7 @@ template <> const VTableDesc& vtable_desc<ID3D11DomainShader>() {
 }
 
 // ID3D11GeometryShader: 7 methods
-static const recomp_fn vt_ID3D11GeometryShader[] = {
+static const BridgeSlot vt_ID3D11GeometryShader[] = {
     &QI<ID3D11GeometryShader>, &AddRefB<ID3D11GeometryShader>, &ReleaseB<ID3D11GeometryShader>,
     SLOT(ID3D11GeometryShader, GetDevice),
     SLOT(ID3D11GeometryShader, GetPrivateData),
@@ -585,7 +585,7 @@ template <> const VTableDesc& vtable_desc<ID3D11GeometryShader>() {
 }
 
 // ID3D11HullShader: 7 methods
-static const recomp_fn vt_ID3D11HullShader[] = {
+static const BridgeSlot vt_ID3D11HullShader[] = {
     &QI<ID3D11HullShader>, &AddRefB<ID3D11HullShader>, &ReleaseB<ID3D11HullShader>,
     SLOT(ID3D11HullShader, GetDevice),
     SLOT(ID3D11HullShader, GetPrivateData),
@@ -598,7 +598,7 @@ template <> const VTableDesc& vtable_desc<ID3D11HullShader>() {
 }
 
 // ID3D11InputLayout: 7 methods
-static const recomp_fn vt_ID3D11InputLayout[] = {
+static const BridgeSlot vt_ID3D11InputLayout[] = {
     &QI<ID3D11InputLayout>, &AddRefB<ID3D11InputLayout>, &ReleaseB<ID3D11InputLayout>,
     SLOT(ID3D11InputLayout, GetDevice),
     SLOT(ID3D11InputLayout, GetPrivateData),
@@ -611,7 +611,7 @@ template <> const VTableDesc& vtable_desc<ID3D11InputLayout>() {
 }
 
 // ID3D11PixelShader: 7 methods
-static const recomp_fn vt_ID3D11PixelShader[] = {
+static const BridgeSlot vt_ID3D11PixelShader[] = {
     &QI<ID3D11PixelShader>, &AddRefB<ID3D11PixelShader>, &ReleaseB<ID3D11PixelShader>,
     SLOT(ID3D11PixelShader, GetDevice),
     SLOT(ID3D11PixelShader, GetPrivateData),
@@ -624,7 +624,7 @@ template <> const VTableDesc& vtable_desc<ID3D11PixelShader>() {
 }
 
 // ID3D11Predicate: 9 methods
-static const recomp_fn vt_ID3D11Predicate[] = {
+static const BridgeSlot vt_ID3D11Predicate[] = {
     &QI<ID3D11Predicate>, &AddRefB<ID3D11Predicate>, &ReleaseB<ID3D11Predicate>,
     SLOT(ID3D11Predicate, GetDevice),
     SLOT(ID3D11Predicate, GetPrivateData),
@@ -639,7 +639,7 @@ template <> const VTableDesc& vtable_desc<ID3D11Predicate>() {
 }
 
 // ID3D11RasterizerState: 8 methods
-static const recomp_fn vt_ID3D11RasterizerState[] = {
+static const BridgeSlot vt_ID3D11RasterizerState[] = {
     &QI<ID3D11RasterizerState>, &AddRefB<ID3D11RasterizerState>, &ReleaseB<ID3D11RasterizerState>,
     SLOT(ID3D11RasterizerState, GetDevice),
     SLOT(ID3D11RasterizerState, GetPrivateData),
@@ -653,7 +653,7 @@ template <> const VTableDesc& vtable_desc<ID3D11RasterizerState>() {
 }
 
 // ID3D11RenderTargetView: 9 methods
-static const recomp_fn vt_ID3D11RenderTargetView[] = {
+static const BridgeSlot vt_ID3D11RenderTargetView[] = {
     &QI<ID3D11RenderTargetView>, &AddRefB<ID3D11RenderTargetView>, &ReleaseB<ID3D11RenderTargetView>,
     SLOT(ID3D11RenderTargetView, GetDevice),
     SLOT(ID3D11RenderTargetView, GetPrivateData),
@@ -668,7 +668,7 @@ template <> const VTableDesc& vtable_desc<ID3D11RenderTargetView>() {
 }
 
 // ID3D11SamplerState: 8 methods
-static const recomp_fn vt_ID3D11SamplerState[] = {
+static const BridgeSlot vt_ID3D11SamplerState[] = {
     &QI<ID3D11SamplerState>, &AddRefB<ID3D11SamplerState>, &ReleaseB<ID3D11SamplerState>,
     SLOT(ID3D11SamplerState, GetDevice),
     SLOT(ID3D11SamplerState, GetPrivateData),
@@ -682,7 +682,7 @@ template <> const VTableDesc& vtable_desc<ID3D11SamplerState>() {
 }
 
 // ID3D11ShaderResourceView: 9 methods
-static const recomp_fn vt_ID3D11ShaderResourceView[] = {
+static const BridgeSlot vt_ID3D11ShaderResourceView[] = {
     &QI<ID3D11ShaderResourceView>, &AddRefB<ID3D11ShaderResourceView>, &ReleaseB<ID3D11ShaderResourceView>,
     SLOT(ID3D11ShaderResourceView, GetDevice),
     SLOT(ID3D11ShaderResourceView, GetPrivateData),
@@ -697,7 +697,7 @@ template <> const VTableDesc& vtable_desc<ID3D11ShaderResourceView>() {
 }
 
 // ID3D11Texture1D: 11 methods
-static const recomp_fn vt_ID3D11Texture1D[] = {
+static const BridgeSlot vt_ID3D11Texture1D[] = {
     &QI<ID3D11Texture1D>, &AddRefB<ID3D11Texture1D>, &ReleaseB<ID3D11Texture1D>,
     SLOT(ID3D11Texture1D, GetDevice),
     SLOT(ID3D11Texture1D, GetPrivateData),
@@ -714,7 +714,7 @@ template <> const VTableDesc& vtable_desc<ID3D11Texture1D>() {
 }
 
 // ID3D11Texture2D: 11 methods
-static const recomp_fn vt_ID3D11Texture2D[] = {
+static const BridgeSlot vt_ID3D11Texture2D[] = {
     &QI<ID3D11Texture2D>, &AddRefB<ID3D11Texture2D>, &ReleaseB<ID3D11Texture2D>,
     SLOT(ID3D11Texture2D, GetDevice),
     SLOT(ID3D11Texture2D, GetPrivateData),
@@ -731,7 +731,7 @@ template <> const VTableDesc& vtable_desc<ID3D11Texture2D>() {
 }
 
 // ID3D11Texture3D: 11 methods
-static const recomp_fn vt_ID3D11Texture3D[] = {
+static const BridgeSlot vt_ID3D11Texture3D[] = {
     &QI<ID3D11Texture3D>, &AddRefB<ID3D11Texture3D>, &ReleaseB<ID3D11Texture3D>,
     SLOT(ID3D11Texture3D, GetDevice),
     SLOT(ID3D11Texture3D, GetPrivateData),
@@ -748,7 +748,7 @@ template <> const VTableDesc& vtable_desc<ID3D11Texture3D>() {
 }
 
 // ID3D11UnorderedAccessView: 9 methods
-static const recomp_fn vt_ID3D11UnorderedAccessView[] = {
+static const BridgeSlot vt_ID3D11UnorderedAccessView[] = {
     &QI<ID3D11UnorderedAccessView>, &AddRefB<ID3D11UnorderedAccessView>, &ReleaseB<ID3D11UnorderedAccessView>,
     SLOT(ID3D11UnorderedAccessView, GetDevice),
     SLOT(ID3D11UnorderedAccessView, GetPrivateData),
@@ -763,7 +763,7 @@ template <> const VTableDesc& vtable_desc<ID3D11UnorderedAccessView>() {
 }
 
 // ID3D11VertexShader: 7 methods
-static const recomp_fn vt_ID3D11VertexShader[] = {
+static const BridgeSlot vt_ID3D11VertexShader[] = {
     &QI<ID3D11VertexShader>, &AddRefB<ID3D11VertexShader>, &ReleaseB<ID3D11VertexShader>,
     SLOT(ID3D11VertexShader, GetDevice),
     SLOT(ID3D11VertexShader, GetPrivateData),
@@ -776,7 +776,7 @@ template <> const VTableDesc& vtable_desc<ID3D11VertexShader>() {
 }
 
 // ID3D11DeviceContext: 115 methods
-static const recomp_fn vt_ID3D11DeviceContext[] = {
+static const BridgeSlot vt_ID3D11DeviceContext[] = {
     &QI<ID3D11DeviceContext>, &AddRefB<ID3D11DeviceContext>, &ReleaseB<ID3D11DeviceContext>,
     SLOT(ID3D11DeviceContext, GetDevice),
     SLOT(ID3D11DeviceContext, GetPrivateData),
@@ -897,7 +897,7 @@ template <> const VTableDesc& vtable_desc<ID3D11DeviceContext>() {
 }
 
 // ID3D11AuthenticatedChannel: 10 methods
-static const recomp_fn vt_ID3D11AuthenticatedChannel[] = {
+static const BridgeSlot vt_ID3D11AuthenticatedChannel[] = {
     &QI<ID3D11AuthenticatedChannel>, &AddRefB<ID3D11AuthenticatedChannel>, &ReleaseB<ID3D11AuthenticatedChannel>,
     SLOT(ID3D11AuthenticatedChannel, GetDevice),
     SLOT(ID3D11AuthenticatedChannel, GetPrivateData),
@@ -913,7 +913,7 @@ template <> const VTableDesc& vtable_desc<ID3D11AuthenticatedChannel>() {
 }
 
 // ID3D11CryptoSession: 12 methods
-static const recomp_fn vt_ID3D11CryptoSession[] = {
+static const BridgeSlot vt_ID3D11CryptoSession[] = {
     &QI<ID3D11CryptoSession>, &AddRefB<ID3D11CryptoSession>, &ReleaseB<ID3D11CryptoSession>,
     SLOT(ID3D11CryptoSession, GetDevice),
     SLOT(ID3D11CryptoSession, GetPrivateData),
@@ -931,7 +931,7 @@ template <> const VTableDesc& vtable_desc<ID3D11CryptoSession>() {
 }
 
 // ID3D11VideoDecoder: 9 methods
-static const recomp_fn vt_ID3D11VideoDecoder[] = {
+static const BridgeSlot vt_ID3D11VideoDecoder[] = {
     &QI<ID3D11VideoDecoder>, &AddRefB<ID3D11VideoDecoder>, &ReleaseB<ID3D11VideoDecoder>,
     SLOT(ID3D11VideoDecoder, GetDevice),
     SLOT(ID3D11VideoDecoder, GetPrivateData),
@@ -946,7 +946,7 @@ template <> const VTableDesc& vtable_desc<ID3D11VideoDecoder>() {
 }
 
 // ID3D11VideoProcessorEnumerator: 13 methods
-static const recomp_fn vt_ID3D11VideoProcessorEnumerator[] = {
+static const BridgeSlot vt_ID3D11VideoProcessorEnumerator[] = {
     &QI<ID3D11VideoProcessorEnumerator>, &AddRefB<ID3D11VideoProcessorEnumerator>, &ReleaseB<ID3D11VideoProcessorEnumerator>,
     SLOT(ID3D11VideoProcessorEnumerator, GetDevice),
     SLOT(ID3D11VideoProcessorEnumerator, GetPrivateData),
@@ -965,7 +965,7 @@ template <> const VTableDesc& vtable_desc<ID3D11VideoProcessorEnumerator>() {
 }
 
 // ID3D11VideoProcessor: 9 methods
-static const recomp_fn vt_ID3D11VideoProcessor[] = {
+static const BridgeSlot vt_ID3D11VideoProcessor[] = {
     &QI<ID3D11VideoProcessor>, &AddRefB<ID3D11VideoProcessor>, &ReleaseB<ID3D11VideoProcessor>,
     SLOT(ID3D11VideoProcessor, GetDevice),
     SLOT(ID3D11VideoProcessor, GetPrivateData),
@@ -980,7 +980,7 @@ template <> const VTableDesc& vtable_desc<ID3D11VideoProcessor>() {
 }
 
 // ID3D11VideoDecoderOutputView: 9 methods
-static const recomp_fn vt_ID3D11VideoDecoderOutputView[] = {
+static const BridgeSlot vt_ID3D11VideoDecoderOutputView[] = {
     &QI<ID3D11VideoDecoderOutputView>, &AddRefB<ID3D11VideoDecoderOutputView>, &ReleaseB<ID3D11VideoDecoderOutputView>,
     SLOT(ID3D11VideoDecoderOutputView, GetDevice),
     SLOT(ID3D11VideoDecoderOutputView, GetPrivateData),
@@ -995,7 +995,7 @@ template <> const VTableDesc& vtable_desc<ID3D11VideoDecoderOutputView>() {
 }
 
 // ID3D11VideoProcessorInputView: 9 methods
-static const recomp_fn vt_ID3D11VideoProcessorInputView[] = {
+static const BridgeSlot vt_ID3D11VideoProcessorInputView[] = {
     &QI<ID3D11VideoProcessorInputView>, &AddRefB<ID3D11VideoProcessorInputView>, &ReleaseB<ID3D11VideoProcessorInputView>,
     SLOT(ID3D11VideoProcessorInputView, GetDevice),
     SLOT(ID3D11VideoProcessorInputView, GetPrivateData),
@@ -1010,7 +1010,7 @@ template <> const VTableDesc& vtable_desc<ID3D11VideoProcessorInputView>() {
 }
 
 // ID3D11VideoProcessorOutputView: 9 methods
-static const recomp_fn vt_ID3D11VideoProcessorOutputView[] = {
+static const BridgeSlot vt_ID3D11VideoProcessorOutputView[] = {
     &QI<ID3D11VideoProcessorOutputView>, &AddRefB<ID3D11VideoProcessorOutputView>, &ReleaseB<ID3D11VideoProcessorOutputView>,
     SLOT(ID3D11VideoProcessorOutputView, GetDevice),
     SLOT(ID3D11VideoProcessorOutputView, GetPrivateData),
@@ -1025,7 +1025,7 @@ template <> const VTableDesc& vtable_desc<ID3D11VideoProcessorOutputView>() {
 }
 
 // ID3D11VideoDevice: 20 methods
-static const recomp_fn vt_ID3D11VideoDevice[] = {
+static const BridgeSlot vt_ID3D11VideoDevice[] = {
     &QI<ID3D11VideoDevice>, &AddRefB<ID3D11VideoDevice>, &ReleaseB<ID3D11VideoDevice>,
     SLOT(ID3D11VideoDevice, CreateVideoDecoder),
     SLOT(ID3D11VideoDevice, CreateVideoProcessor),
@@ -1051,7 +1051,7 @@ template <> const VTableDesc& vtable_desc<ID3D11VideoDevice>() {
 }
 
 // ID3D11VideoContext: 65 methods
-static const recomp_fn vt_ID3D11VideoContext[] = {
+static const BridgeSlot vt_ID3D11VideoContext[] = {
     &QI<ID3D11VideoContext>, &AddRefB<ID3D11VideoContext>, &ReleaseB<ID3D11VideoContext>,
     SLOT(ID3D11VideoContext, GetDevice),
     SLOT(ID3D11VideoContext, GetPrivateData),
@@ -1122,7 +1122,7 @@ template <> const VTableDesc& vtable_desc<ID3D11VideoContext>() {
 }
 
 // ID3D11Device: 43 methods
-static const recomp_fn vt_ID3D11Device[] = {
+static const BridgeSlot vt_ID3D11Device[] = {
     &QI<ID3D11Device>, &AddRefB<ID3D11Device>, &ReleaseB<ID3D11Device>,
     SLOT(ID3D11Device, CreateBuffer),
     SLOT(ID3D11Device, CreateTexture1D),

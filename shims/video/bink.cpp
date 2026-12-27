@@ -9,6 +9,7 @@
 // HBINK is a guest block whose leading fields match Bink 1.9: Width, Height,
 // Frames, FrameNum (1-based, the frame BinkDoFrame decodes next), LastFrameNum,
 // FrameRate, FrameRateDiv. The host-side player is looked up by its address.
+#include "../debug_env.h"
 #include <SDL3/SDL.h>
 
 extern "C" {
@@ -80,7 +81,7 @@ struct Player {
             }
             dec.copy_planes(planes);
         }
-        if (std::getenv("DIRT2_LOG_LOCKS")) {
+        if (shim::debug_env("DIRT2_LOG_LOCKS")) {
             const uint32_t y = rd32(buffers + 24 + 4), pitch = rd32(buffers + 24 + 8);
             uint64_t sum = 0;
             for (uint32_t x = 0; x < width; ++x) sum += rd8(y + (height / 2) * pitch + x);

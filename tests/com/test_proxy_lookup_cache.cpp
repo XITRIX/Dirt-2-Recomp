@@ -6,6 +6,23 @@
 int main() {
     ProxyLookupCache<void*, 8> cache;
     int a = 1, b = 2;
+    {
+        ProxyLookupCache<void*, 4> receivers;
+        assert(!receivers.find_receiver(0, 0));
+        receivers.put(0x10, 1, &a);
+        assert(receivers.find_receiver(0x10, 1) == &a);
+        for (unsigned i = 2; i < 10; ++i) receivers.put(i * 16, 1, &b);
+        assert(!receivers.find(0x10, 1));
+        assert(receivers.find_receiver(0x10, 1) == &a);
+        assert(receivers.take_receiver_hits() == 1 && receivers.take_receiver_hits() == 0);
+        assert(!receivers.find_receiver(0x10, 2));
+        receivers.put(0x10, 2, &b);
+        assert(receivers.find_receiver(0x10, 2) == &b);
+        receivers.put(0x10, 2, &a);
+        assert(receivers.find_receiver(0x10, 2) == &a);
+        const auto counts = receivers.take_statistics();
+        assert(counts[0] == 4 && counts[1] == 3);
+    }
     assert(!cache.find(0, 1));
     cache.put(0x1000, 1, &a);
     assert(cache.find(0x1000, 1) == &a);
@@ -36,6 +53,27 @@ int main() {
         }
         }
     }
+    // Sweep a stable set larger than the previous 256-entry cache.
+    ProxyLookupCache<void*, 2048> expanded;
+    ProxyLookupCache<void*, 256> previous;
+    for (unsigned i = 0; i < 10240; ++i) {
+        const auto key = 0x20000010u + (i % 1024) * 32;
+        if (!expanded.find(key, 1)) expanded.put(key, 1, &a);
+        if (!previous.find(key, 1)) previous.put(key, 1, &a);
+    }
+    const auto new_hits = expanded.take_statistics()[0], old_hits = previous.take_statistics()[0];
+    assert(new_hits >= 9000 && new_hits > old_hits);
+    assert(!expanded.find(0x20000010u, 2));
+    ProxyLookupCache<void*, 4096> larger;
+    for (unsigned i = 0; i < 24576; ++i) {
+        const auto key = 0x30000010u + (i % 3072) * 32;
+        if (!larger.find(key, 1)) larger.put(key, 1, &a);
+        if (!expanded.find(key, 1)) expanded.put(key, 1, &a);
+    }
+    assert(larger.take_statistics()[0] > expanded.take_statistics()[0]);
+    assert(!larger.find(0x30000010u, 2));
+    std::printf("1024 live proxies: %llu -> %llu hits / 10240\n",
+                (unsigned long long)old_hits, (unsigned long long)new_hits);
     // Allocator-aligned live proxies can share all six low index bits. A
     // cyclic working set must stay hot rather than repeatedly lock/hash the
     // authoritative registry. Compare with the actual former indexing rule.

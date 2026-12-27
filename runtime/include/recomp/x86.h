@@ -19,7 +19,17 @@
 extern "C" {
 #endif
 
+/* Keep the guest context layout identical to the scalar implementation.
+ * Vector members are used only by generated C on the optimized ARM64 target. */
+#if defined(RECOMP_PACKED_ARM64) && defined(__aarch64__)
+typedef float RecompF32x4 __attribute__((vector_size(16), aligned(8)));
+typedef double RecompF64x2 __attribute__((vector_size(16), aligned(8)));
+#endif
 typedef union XMM {
+#if defined(RECOMP_PACKED_ARM64) && defined(__aarch64__)
+    RecompF32x4 vf;
+    RecompF64x2 vd;
+#endif
     float f[4];
     double d[2];
     uint8_t b[16];
@@ -31,6 +41,9 @@ typedef union XMM {
     uint64_t q[2];
     int64_t sq[2];
 } XMM;
+#if defined(RECOMP_PACKED_ARM64) && defined(__aarch64__)
+_Static_assert(sizeof(XMM) == 16 && _Alignof(XMM) == 8, "XMM guest ABI");
+#endif
 
 typedef struct X86 {
     uint32_t eax, ecx, edx, ebx, esp, ebp, esi, edi;
@@ -50,7 +63,26 @@ typedef void (*recomp_fn)(X86*);
 
 extern uint8_t* recomp_mem;
 
+#if defined(RECOMP_STABLE_WINDOW) && defined(__SWITCH2__) && defined(__aarch64__)
+/* Only for generated code. mem_init publishes the base before any guest
+ * thread starts and never replaces it. Model the pointer load as an
+ * invariant so Clang can reuse it across guest acquire/release accesses.
+ * The contents of the window are still read/written with the normal TSO
+ * helpers. No runtime initialization or allocation code uses this path. */
+static inline __attribute__((always_inline)) uint8_t* recomp_window_base(void) {
+    uint8_t* base;
+    __asm__("ldr %0, [%1]" : "=r"(base) : "r"(&recomp_mem));
+    return base;
+}
+#define RECOMP_MEM(a) ((uint8_t*)__builtin_assume_aligned(recomp_window_base(), 16) + (uint32_t)(a))
+#elif defined(RECOMP_ALIGNED_WINDOW)
+/* The Switch 2 reservation is 64 KiB aligned. This only describes the
+ * base, allowing constant aligned addresses to skip the fallback test.
+ * Dynamic/unaligned guest offsets still use the checked TSO helpers. */
+#define RECOMP_MEM(a) ((uint8_t*)__builtin_assume_aligned(recomp_mem, 16) + (uint32_t)(a))
+#else
 #define RECOMP_MEM(a) (recomp_mem + (uint32_t)(a))
+#endif
 
 /* Debug write-watch (DIRT2_WATCH build option): every guest store that
  * overlaps [recomp_watch_lo, recomp_watch_hi) is recorded by the runtime. */

@@ -53,6 +53,17 @@ bool FnLifter::lift_sse(LInsn& li) {
         }
         line("{} = d;", D());
     };
+    // Express packed arithmetic as one vector operation on ARM64. Leave
+    // min/max, comparisons and conversions on the x86-specific scalar path.
+    auto arithmetic = [&](bool dbl, char op) {
+        const char* lane = dbl ? "d" : "f";
+        line("#if defined(RECOMP_PACKED_ARM64) && defined(__aarch64__)");
+        line("const XMM s = {};", src128(*o1));
+        line("{}.v{} = {}.v{} {} s.v{};", D(), lane, D(), lane, op, lane);
+        line("#else");
+        packed(lane, dbl ? 2 : 4, std::format("{{0}} {} {{1}}", op));
+        line("#endif");
+    };
     auto scalar_ss = [&](const std::string& expr_tmpl) {
         const std::string s = is_xmm(*o1) ? std::format("c->xmm[{}].f[0]", xr(*o1)) : std::format("rdf32({})", ea(*o1));
         const std::string d = std::format("c->xmm[{}].f[0]", xr(o0));
@@ -119,19 +130,19 @@ bool FnLifter::lift_sse(LInsn& li) {
             return true;
 
         // ---- packed float arithmetic ----
-        case ZYDIS_MNEMONIC_ADDPS: packed("f", 4, "{0} + {1}"); return true;
-        case ZYDIS_MNEMONIC_SUBPS: packed("f", 4, "{0} - {1}"); return true;
-        case ZYDIS_MNEMONIC_MULPS: packed("f", 4, "{0} * {1}"); return true;
-        case ZYDIS_MNEMONIC_DIVPS: packed("f", 4, "{0} / {1}"); return true;
+        case ZYDIS_MNEMONIC_ADDPS: arithmetic(false, '+'); return true;
+        case ZYDIS_MNEMONIC_SUBPS: arithmetic(false, '-'); return true;
+        case ZYDIS_MNEMONIC_MULPS: arithmetic(false, '*'); return true;
+        case ZYDIS_MNEMONIC_DIVPS: arithmetic(false, '/'); return true;
         case ZYDIS_MNEMONIC_MINPS: packed("f", 4, "sse_minf({0}, {1})"); return true;
         case ZYDIS_MNEMONIC_MAXPS: packed("f", 4, "sse_maxf({0}, {1})"); return true;
         case ZYDIS_MNEMONIC_SQRTPS: packed("f", 4, "sqrtf({1})"); return true;
         case ZYDIS_MNEMONIC_RSQRTPS: packed("f", 4, "1.0f / sqrtf({1})"); return true;
         case ZYDIS_MNEMONIC_RCPPS: packed("f", 4, "1.0f / {1}"); return true;
-        case ZYDIS_MNEMONIC_ADDPD: packed("d", 2, "{0} + {1}"); return true;
-        case ZYDIS_MNEMONIC_SUBPD: packed("d", 2, "{0} - {1}"); return true;
-        case ZYDIS_MNEMONIC_MULPD: packed("d", 2, "{0} * {1}"); return true;
-        case ZYDIS_MNEMONIC_DIVPD: packed("d", 2, "{0} / {1}"); return true;
+        case ZYDIS_MNEMONIC_ADDPD: arithmetic(true, '+'); return true;
+        case ZYDIS_MNEMONIC_SUBPD: arithmetic(true, '-'); return true;
+        case ZYDIS_MNEMONIC_MULPD: arithmetic(true, '*'); return true;
+        case ZYDIS_MNEMONIC_DIVPD: arithmetic(true, '/'); return true;
         case ZYDIS_MNEMONIC_MINPD: packed("d", 2, "sse_mind({0}, {1})"); return true;
         case ZYDIS_MNEMONIC_MAXPD: packed("d", 2, "sse_maxd({0}, {1})"); return true;
         case ZYDIS_MNEMONIC_SQRTPD: packed("d", 2, "sqrt({1})"); return true;

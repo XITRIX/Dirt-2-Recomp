@@ -80,6 +80,32 @@ void on_main(F&& f) {
     on_main([code] {
 #if defined(__SWITCH2__)
         switch_platform::restore_cpu_clock();
+#if !defined(DIRT2_SWITCH_RELEASE)
+        rt::flush_profile_buffer();
+#endif
+        // OunceVK's graphics supervisor holds another applet reference.
+        // appletExit() alone may only drop our reference and never install
+        // the AM exit callback. Use the same ISelfController::Exit command
+        // as libounce while the application and graphics sessions are live.
+        const AppletType type = appletGetAppletType();
+        if (type == AppletType_Application || type == AppletType_SystemApplication) {
+            Service* self = appletGetServiceSession_SelfController();
+            if (self && serviceIsActive(self) && self->object_id) {
+                if (type == AppletType_Application)
+                    appletSetFocusHandlingMode(AppletFocusHandlingMode_NoSuspend);
+                rt::log("Switch 2: requesting application exit via ISelfController (code %u)", unsigned(code));
+                std::fflush(nullptr);
+                const Result rc = serviceDispatch(self, 0);
+                if (R_SUCCEEDED(rc)) {
+                    // AM terminates the process. Do not unload the NRO or
+                    // tear down services beneath live GPU and guest threads.
+                    for (;;) svcSleepThread(1'000'000'000LL);
+                }
+                rt::log("Switch 2: ISelfController exit failed: %08X; trying SDK exit", unsigned(rc));
+            } else {
+                rt::log("Switch 2: self controller unavailable; trying SDK exit");
+            }
+        }
 #endif
         // NROs normally return to hbloader. Live native GPU/guest threads make
         // unloading our address space unsafe. libnx mode1 instead asks AM to
@@ -90,7 +116,7 @@ void on_main(F&& f) {
         appletExit();
         const auto application_exit = envGetExitFuncPtr();
         const bool notified = application_exit && application_exit != loader_return;
-        rt::log("platform: clean application exit, notification handler %s", notified ? "ready" : "unavailable");
+        rt::log("platform: application exit, notification handler %s", notified ? "ready" : "unavailable");
         std::fflush(nullptr);
         if (notified) application_exit(int(code));
         // Missing AM support must not jump into hbloader over live GPU memory.
@@ -605,6 +631,16 @@ int main(int argc, char** argv) {
 #if defined(SDL_PLATFORM_SWITCH)
     if (!switch_platform::check_launch_mode()) return 1;
     setenv("DIRT2_DATA_DIR", kSwitchDataDir, 0);
+#if defined(DIRT2_SWITCH_RELEASE)
+    // CI packages must stay free of profiling, even on an SD card used for tests.
+    setenv("DXVK_HUD", "", 1);
+    setenv("DXVK_LOG_LEVEL", "none", 1);
+    setenv("DIRT2_COM_CACHE", "1", 1);
+#if !defined(__SWITCH2__)
+    setenv("DIRT2_DX11_FRESH_EXPOSURE", "1", 1);
+    setenv("DIRT2_DX11_ASYNC_EXPOSURE", "1", 1);
+#endif
+#else
     // No environment on Horizon: <data>/env.txt holds KEY=VALUE lines (the debug
     // switches: DIRT2_COUNT_CALLS=1, DIRT2_LOG_LOCKS=1, ...).
     if (std::FILE* f = std::fopen((std::string(kSwitchDataDir) + "/env.txt").c_str(), "r")) {
@@ -618,6 +654,17 @@ int main(int argc, char** argv) {
         }
         std::fclose(f);
     }
+#endif
+#if defined(__SWITCH2__) && defined(DIRT2_SWITCH2_PERFORMANCE)
+    // Keep env.txt authoritative, including an explicit compact-map request.
+    const char* compact = std::getenv("DIRT2_SWITCH_PARALLEL_JOBS");
+    if (!compact || std::strcmp(compact, "1") != 0)
+        setenv("DIRT2_SWITCH_STOCK_8CORE_JOBS", "1", 0);
+    setenv("DIRT2_COM_CACHE", "1", 0);
+    setenv("DIRT2_SWITCH_PARALLEL_UPLOAD", "1", 0);
+    setenv("DIRT2_DX11_FRESH_EXPOSURE", "1", 0);
+    setenv("DIRT2_DX11_ASYNC_EXPOSURE", "0", 0);
+#endif
     if (dir.empty()) {
 #if defined(DIRT2_SWITCH_DXVK)
         dir = "sdmc:/switch/dirt2/Dirt 2";
@@ -762,8 +809,10 @@ int main(int argc, char** argv) {
         rt::log("Switch prototype: Direct3D 11 -> DXVK -> NVK (separate data directory)");
 #endif
 #endif
+#if !defined(DIRT2_SWITCH_RELEASE)
         rt::set_discovery_log(data + "/recomp_discovered.txt");
         tee_stderr(data + "/dirt2.log");
+#endif
 #if defined(__SWITCH2__)
         switch_platform::boost_cpu_clock();
 #endif
@@ -774,8 +823,10 @@ int main(int argc, char** argv) {
         }
 #endif
         platform::metalfx_init();
+#if !defined(DIRT2_SWITCH_RELEASE)
         // DIRT2_PROFILE=1, or a file named "profile" in the data folder (iOS has no environment).
         if (std::getenv("DIRT2_PROFILE") || std::filesystem::exists(data + "/profile")) rt::start_profiler();
+#endif
         setup_pipeline_warmup(data);
     }
     // SDL's GameController (MFi) driver reports some pads (Backbone One) as
@@ -796,7 +847,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
-#if defined(DIRT2_SWITCH_DXVK)
+#if defined(DIRT2_SWITCH_DXVK) && !defined(DIRT2_SWITCH_RELEASE)
     if (const char* test = std::getenv("DIRT2_DX11_PREFLIGHT_ONLY"); test && std::strcmp(test, "0")) {
         // Keep game pipeline replay and HUD draws out of the isolated GPU test.
         setenv("DXVK_PIPELINE_WARMUP", "", 1);
@@ -846,7 +897,7 @@ int main(int argc, char** argv) {
     shim::install_resolution_labels();
     shim::install_menu_patches(platform::metalfx_supported());
 
-#if defined(DIRT2_SWITCH_DXVK)
+#if defined(DIRT2_SWITCH_DXVK) && !defined(DIRT2_SWITCH_RELEASE)
     switch_platform::start_dx11_startup_watchdog();
 #endif
     pthread_attr_t attr;

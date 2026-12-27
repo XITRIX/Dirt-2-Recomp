@@ -80,6 +80,12 @@ void dump_watch();  // watch.cpp  // signal handler with a guest-aware report
 void log(const char* fmt, ...);
 // In-process sampling profiler (runtime/src/profiler.cpp); logs hot spots every 10 s.
 void start_profiler();
+#if defined(__SWITCH2__)
+// Switch 2 cumulative CPU execution time, or UINT64_MAX when unavailable.
+uint64_t profile_guest_cpu_ns(uint32_t guest_id);
+void enable_profile_buffer();
+void flush_profile_buffer();
+#endif
 #if defined(__SWITCH__)
 extern std::atomic<bool> profile_indirect_enabled;
 extern thread_local std::atomic<uint64_t> profile_indirect_context;

@@ -25,6 +25,8 @@ case "$platform:$stage" in
     bash tools/scripts/package_ios.sh unsigned
     ;;
   android:libraries|android:game) bash tools/scripts/build_android.sh "$stage" ;;
-  switch:libraries|switch:game) bash tools/scripts/build_switch_dx11.sh "$stage" ;;
+  switch:libraries|switch:game) DIRT2_CI_RELEASE=1 bash tools/scripts/build_switch_dx11.sh "$stage" ;;
+  switch2:libraries) bash tools/scripts/build_switch2.sh libraries ;;
+  switch2:game) bash tools/scripts/build_switch2.sh release ;;
   *) echo "Unsupported platform/stage: $platform/$stage" >&2; exit 2 ;;
 esac

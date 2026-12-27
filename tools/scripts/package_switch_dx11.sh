@@ -7,10 +7,15 @@ from pathlib import Path
 import hashlib,json,shutil,subprocess,zipfile,sys,argparse
 root=Path.cwd();build=root/'build/switch-dxvk'
 parser=argparse.ArgumentParser()
-for flag in ['standalone-preflight','startup-watchdog','no-disk-shader-cache','exposure-trace','preflight','shader-preload','fresh-exposure','async-exposure','primary','performance-trace','indirect-profile','pc-profile','parallel-jobs','com-cache']:
+for flag in ['release','standalone-preflight','startup-watchdog','no-disk-shader-cache','exposure-trace','preflight','shader-preload','fresh-exposure','async-exposure','primary','performance-trace','indirect-profile','pc-profile','parallel-jobs','com-cache']:
  parser.add_argument('--'+flag,action='store_true')
 parser.add_argument('--output-dir',type=Path,default=root/'build/package/switch-dx11')
 args=parser.parse_args()
+if args.release:
+ if any(value for key,value in vars(args).items() if key not in ('release','primary','output_dir')):
+  raise SystemExit('A release cannot include diagnostic switches')
+ if 'DIRT2_SWITCH_RELEASE:BOOL=ON' not in (build/'CMakeCache.txt').read_text().splitlines():
+  raise SystemExit('Release package requires the release build')
 if args.pc_profile and (not args.performance_trace or args.indirect_profile):
  raise SystemExit('--pc-profile requires --performance-trace and cannot combine with --indirect-profile')
 out=args.output_dir;sd=out/'sd/switch/dirt2-dx11';sd.mkdir(parents=True,exist_ok=True)
@@ -22,7 +27,7 @@ if watchdog and (standalone or args.preflight):
  raise SystemExit('Startup watchdog requires game mode')
 binary = 'dirt2_dx11_probe' if standalone else 'dirt2'
 nro=sd/'dirt2-dx11.nro';shutil.copyfile(build/(binary+'.nro'),nro)
-(sd/'env.txt').write_text('DIRT2_RENDERER=dx11\nDXVK_WSI_DRIVER=SDL3\nDXVK_LOG_LEVEL=info\nDXVK_HUD=fps,compiler\n')
+if not args.release: (sd/'env.txt').write_text('DIRT2_RENDERER=dx11\nDXVK_WSI_DRIVER=SDL3\nDXVK_LOG_LEVEL=info\nDXVK_HUD=fps,compiler\n')
 (sd/'README.txt').write_text('DiRT 2 for Switch: Direct3D 11 -> DXVK -> native NVK on Horizon.\nStart through title takeover. Uses existing assets in sdmc:/switch/dirt2/Dirt 2.\nLogs and settings are separate in sdmc:/switch/dirt2-dx11.\nSaves are shared with the original game in sdmc:/switch/dirt2/C/Users/Player/Documents/My Games/DiRT2/savegame.\nThe first run compiles shaders; rendering correctness/performance need hardware testing.\n')
 preflight = standalone or args.preflight
 if preflight:
@@ -112,6 +117,7 @@ manifest['primary'] = args.primary
 archive=out/('DiRT2-switch.zip' if args.primary else 'DiRT2-switch-dx11-prototype.zip')
 with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED,6) as z:
  for file in (out/'sd').rglob('*'):
+  if args.release and file.name in ('env.txt', 'profile'):continue
   if file.is_file():z.write(file,file.relative_to(out/'sd'))
 print(archive);print(json.dumps(manifest,indent=2))
 PY

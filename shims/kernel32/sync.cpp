@@ -1,39 +1,79 @@
 // kernel32: waitable objects, threads, critical sections, interlocked, TLS.
 //
-// Waitable state is guarded by one mutex (held only for a few instructions),
-// but each waiting thread sleeps on its own condition variable registered
-// with the objects it waits for, so a signal wakes only that object's
-// waiters. The game runs ~40 threads; a shared notify_all turned every
-// SetEvent into a lock convoy that stalled loading.
+// Each waitable guards its own state and list of sleeping threads.
+// WaitForMultipleObjects locks the distinct objects in a stable order
+// so a wait-all can test and consume its signals atomically.
+#include "../debug_env.h"
 #include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
+#include <optional>
+#include <span>
 #include <chrono>
 #include <cstdlib>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
+#include <functional>
+#include <type_traits>
 #include <vector>
 
 #include "../shim.h"
+#include "update_timing.h"
+#include "../frame_waits.h"
 
 using namespace shim;
 using Clock = std::chrono::steady_clock;
 
 namespace {
 
-std::mutex g_wmu;
+struct WaitSample {
+    Clock::time_point notified{};
+    uint32_t signal_tid = 0;
+};
 
 struct Waiter {
+    WaitSample* sample = nullptr;
+    // Accessed only under the single object's mutex. A second signal
+    // before reacquisition changes object state but needs no second syscall.
+    bool notified = false;
     std::condition_variable cv;
+    // A single-object wait sleeps directly on the object's mutex.
+    // Multi-object waits have a private gate for the transition to sleep.
+    std::mutex* gate = nullptr;
+    void notify() {
+        if (gate) {
+            std::lock_guard lk(*gate);
+            cv.notify_one();
+        } else {
+            if (notified) return;
+            notified = true;
+            if (sample) {
+                sample->signal_tid = rt::current_thread_id();
+                sample->notified = Clock::now();
+            }
+            cv.notify_one();
+        }
+    }
 };
 
 struct Waitable : KObject {
     using KObject::KObject;
-    std::vector<Waiter*> waiters;  // guarded by g_wmu
-    void wake() {
-        for (Waiter* w : waiters) w->cv.notify_one();
+    std::mutex mu;
+    std::vector<Waiter*> waiters;
+    void wake(uint32_t available = UINT32_MAX) {
+        // A multi-wait might consume another object or still need more
+        // signals. Only single waits can count against a semaphore's
+        // available permits. Count outstanding permits, not just the
+        // increment, since a notified worker may still be reacquiring mu.
+        for (Waiter* w : waiters) {
+            if (!w->gate) {
+                if (!available) continue;
+                --available;
+            }
+            w->notify();
+        }
     }
     virtual bool signaled(uint32_t tid) const = 0;
     virtual void acquire(uint32_t tid) {}
@@ -90,30 +130,22 @@ struct Timer : Waitable {
 
 constexpr uint32_t WAIT_TIMEOUT = 0x102, WAIT_FAILED = 0xFFFFFFFF, INFINITE = 0xFFFFFFFF;
 
-uint32_t wait_handles(const std::vector<uint32_t>& hs, bool all, uint32_t timeout_ms) {
-    std::vector<std::shared_ptr<Waitable>> objs;
-    for (uint32_t h : hs) {
-        auto w = handle_as<Waitable>(h);
-        if (!w) {
-            set_last_error(ERROR_INVALID_HANDLE);
-            return WAIT_FAILED;
-        }
-        objs.push_back(std::move(w));
-    }
+// Keep strong references until after unregistering. The very common
+// one-object wait uses just one stack slot, including on the polling path.
+using WaitRef = std::shared_ptr<Waitable>;
+template<class Locks>
+uint32_t wait_locked(std::span<WaitRef> objs, bool all, uint32_t timeout_ms, Locks& locks, std::mutex* gate, WaitSample* sample = nullptr) {
     const uint32_t tid = rt::current_thread_id();
-    const auto end = timeout_ms == INFINITE ? Clock::time_point::max() : Clock::now() + std::chrono::milliseconds(timeout_ms);
-    Waiter self;
-    std::unique_lock lk(g_wmu);
-    bool registered = false;
+    const auto end = (timeout_ms == INFINITE || !timeout_ms) ? Clock::time_point::max() : Clock::now() + std::chrono::milliseconds(timeout_ms);
+    std::optional<Waiter> self;
+    std::unique_lock lk(locks);
     struct Unregister {
-        std::vector<std::shared_ptr<Waitable>>& objs;
-        Waiter* w;
-        bool& on;
+        std::span<WaitRef> objs;
+        std::optional<Waiter>& waiter;
         ~Unregister() {
-            if (!on) return;
-            for (auto& o : objs) std::erase(o->waiters, w);
+            if (waiter) for (auto& o : objs) std::erase(o->waiters, &*waiter);
         }
-    } unregister{objs, &self, registered};
+    } unregister{objs, self};
     for (;;) {
         if (all) {
             bool ok = true;
@@ -129,28 +161,77 @@ uint32_t wait_handles(const std::vector<uint32_t>& hs, bool all, uint32_t timeou
                     return uint32_t(i);
                 }
         }
+        if (!timeout_ms || (timeout_ms != INFINITE && Clock::now() >= end)) return WAIT_TIMEOUT;
         auto wake = end;
         for (auto& o : objs) wake = std::min(wake, o->deadline());
-        if (timeout_ms == 0 || Clock::now() >= end) return WAIT_TIMEOUT;
-        if (!registered) {
-            for (auto& o : objs) o->waiters.push_back(&self);
-            registered = true;
+        if (!self) {
+            self.emplace();
+            self->gate = gate;
+            self->sample = sample;
+            for (auto& o : objs) o->waiters.push_back(&*self);
         }
-        if (wake == Clock::time_point::max()) self.cv.wait(lk);
-        else self.cv.wait_until(lk, wake);
+        auto sleep = [&](std::unique_lock<std::mutex>& lock) {
+            if (wake == Clock::time_point::max()) self->cv.wait(lock);
+            else self->cv.wait_until(lock, wake);
+        };
+        if constexpr (std::is_same_v<Locks, std::mutex>) {
+            if (sample) *sample = {};
+            self->notified = false;
+            sleep(lk);
+        } else {
+            // Acquire the gate before dropping any object lock. Signalers
+            // take object -> gate too. Drop the gate before reacquiring
+            // objects so the opposite order can never deadlock.
+            std::unique_lock sleeping(*gate);
+            lk.unlock();
+            sleep(sleeping);
+            sleeping.unlock();
+            lk.lock();
+        }
     }
 }
 
+// Keep sorting and the 64-pointer array off the single-object path.
+// DuplicateHandle can give different numbers to the very same object.
+uint32_t wait_multiple(std::span<WaitRef> objs, bool all, uint32_t timeout_ms) {
+    struct LockSet {
+        Waitable* items[64];
+        size_t count = 0;
+        void lock() { for (size_t i = 0; i < count; ++i) items[i]->mu.lock(); }
+        void unlock() { for (size_t i = count; i; --i) items[i-1]->mu.unlock(); }
+    } locks;
+    for (auto& obj : objs) locks.items[locks.count++] = obj.get();
+    std::sort(locks.items, locks.items + locks.count, std::less<Waitable*>{});
+    locks.count = std::unique(locks.items, locks.items + locks.count) - locks.items;
+    std::mutex gate;
+    return wait_locked(objs, all, timeout_ms, locks, &gate);
+}
+
+uint32_t wait_handles(std::span<const uint32_t> hs, std::span<WaitRef> objs, bool all, uint32_t timeout_ms, WaitSample* sample = nullptr) {
+    for (size_t i = 0; i < hs.size(); ++i) {
+        objs[i] = handle_as<Waitable>(hs[i]);
+        if (!objs[i]) {
+            set_last_error(ERROR_INVALID_HANDLE);
+            return WAIT_FAILED;
+        }
+    }
+    if (objs.size() == 1) return wait_locked(objs, all, timeout_ms, objs.front()->mu, nullptr, sample);
+    return wait_multiple(objs, all, timeout_ms);
+}
+
 template <typename T, typename F>
-uint32_t modify(uint32_t h, F&& f) {
+uint32_t modify(uint32_t h, F&& f, bool notify = true) {
     auto o = handle_as<T>(h);
     if (!o) {
         set_last_error(ERROR_INVALID_HANDLE);
         return 0;
     }
-    std::lock_guard lk(g_wmu);
+    std::lock_guard lk(o->mu);
     const uint32_t r = f(*o);
-    o->wake();
+    if (notify && r) {
+        if constexpr (std::is_same_v<T, Semaphore>) o->wake(uint32_t(o->count));
+        else o->wake();
+    }
     return r;
 }
 
@@ -242,13 +323,90 @@ uint64_t g_tls_used = 0;
 
 // ---- waits ----
 bool log_waits() {
-    static const bool on = std::getenv("DIRT2_LOG_WAITS") != nullptr;
+    static const bool on = shim::debug_env("DIRT2_LOG_WAITS") != nullptr;
     return on;
 }
 
+#if defined(__SWITCH2__) && !defined(DIRT2_SWITCH_RELEASE)
+// Pair blocked single waits with their last observed notifier. The interval
+// after notification also includes scheduling and reacquiring the mutex.
+// Keep logging and allocation out of object locks and the signal path.
+enum class WaitTrace { off, ranked, slow_update };
+WaitTrace trace_single_waits() {
+    static const uint32_t target = [] {
+        const char* stacks = std::getenv("DIRT2_PROFILE_STACK");
+        const char* pc = std::getenv("DIRT2_PROFILE_PC");
+        const char* waits = std::getenv("DIRT2_PROFILE_WAITS");
+        if (waits ? waits[0] != '1' : (!stacks || stacks[0] != '1' || !pc || pc[0] != '1')) return 0u;
+        const char* tid = std::getenv("DIRT2_PROFILE_PC_TID");
+        return tid ? uint32_t(std::strtoul(tid, nullptr, 0)) : 264u;
+    }();
+    if (!target) return WaitTrace::off;
+    const auto tid = rt::current_thread_id();
+    if (tid == target) return WaitTrace::ranked;
+    // A render stall can be downstream of a blocked update. Report only
+    // unusually long update waits and leave render statistics independent.
+    return target == 260 && tid == 264 ? WaitTrace::slow_update : WaitTrace::off;
+}
+
+void record_wait(uint32_t h, uint32_t caller, Clock::time_point begin, const WaitSample& sample) {
+    struct Row {
+        uint32_t handle, caller, notifier, count = 0;
+        double total = 0, after = 0;
+    };
+    static thread_local std::vector<Row> rows;
+    static thread_local auto start = begin;
+    const auto now = Clock::now();
+    auto it = std::find_if(rows.begin(), rows.end(), [&](const Row& row) {
+        return row.handle == h && row.caller == caller && row.notifier == sample.signal_tid;
+    });
+    if (it == rows.end()) {
+        rows.push_back({h, caller, sample.signal_tid});
+        it = rows.end() - 1;
+    }
+    ++it->count;
+    const double elapsed = std::chrono::duration<double, std::milli>(now - begin).count();
+    frame_waits.add(elapsed, sample.signal_tid, caller);
+    it->total += elapsed;
+    it->after += std::chrono::duration<double, std::milli>(now - sample.notified).count();
+    if (now - start < std::chrono::seconds(10)) return;
+    // Streaming produces many short-lived handles. Only rank the four
+    // entries that will be logged on this gameplay thread.
+    const size_t count = std::min<size_t>(4, rows.size());
+    std::partial_sort(rows.begin(), rows.begin() + count, rows.end(),
+                      [](const Row& a, const Row& b) { return a.total > b.total; });
+    for (size_t i = 0; i < count; ++i) {
+        const auto& row = rows[i];
+        rt::log("prof-wait: tid %u handle %X caller %08X last-notifier %u count %u total %.3f ms after-notify %.3f ms",
+                rt::current_thread_id(), row.handle, row.caller, row.notifier, row.count, row.total, row.after);
+    }
+    rows.clear();
+    start = now;
+}
+#endif
+
 STDCALL(kernel32, WaitForSingleObject, 2) {
-    const auto t0 = Clock::now();
-    const uint32_t r = wait_handles({a[0]}, false, a[1]);
+    WaitSample sample;
+#if defined(__SWITCH2__) && !defined(DIRT2_SWITCH_RELEASE)
+    const auto mode = a[1] ? trace_single_waits() : WaitTrace::off;
+    const bool trace = mode != WaitTrace::off;
+#else
+    constexpr bool trace = false;
+#endif
+    const auto t0 = (trace || log_waits()) ? Clock::now() : Clock::time_point{};
+    const uint32_t h = a[0];
+    WaitRef object;
+    const uint32_t r = wait_handles({&h, 1}, {&object, 1}, false, a[1], trace ? &sample : nullptr);
+#if defined(__SWITCH2__) && !defined(DIRT2_SWITCH_RELEASE)
+    if (mode == WaitTrace::slow_update) {
+        const auto elapsed = Clock::now() - t0;
+        if (elapsed >= std::chrono::milliseconds(16))
+            rt::log("perf-update-wait: handle %X caller %08X result %X notifier %u elapsed %.3f ms",
+                    h, rd32(c->esp), r, sample.signal_tid, std::chrono::duration<double, std::milli>(elapsed).count());
+    } else if (!r && sample.notified != Clock::time_point{}) {
+        record_wait(h, rd32(c->esp), t0, sample);
+    }
+#endif
     if (log_waits()) {
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count();
         if (ms >= 50)
@@ -258,10 +416,19 @@ STDCALL(kernel32, WaitForSingleObject, 2) {
     return r;
 }
 STDCALL(kernel32, WaitForMultipleObjects, 4) {
-    std::vector<uint32_t> hs;
-    for (uint32_t i = 0; i < a[0] && i < 64; ++i) hs.push_back(rd32(a[1] + 4 * i));
-    const auto t0 = Clock::now();
-    const uint32_t r = wait_handles(hs, a[2] != 0, a[3]);
+#if defined(__SWITCH2__) && !defined(DIRT2_SWITCH_RELEASE)
+    UpdateTiming timing("WaitForMultipleObjects", a[0]);
+#endif
+    const uint32_t count = a[0];
+    if (!count || count > 64) {
+        set_last_error(ERROR_INVALID_PARAMETER);
+        return WAIT_FAILED;
+    }
+    uint32_t hs[64];
+    WaitRef objects[64];
+    for (uint32_t i = 0; i < count; ++i) hs[i] = rd32(a[1] + 4 * i);
+    const auto t0 = log_waits() ? Clock::now() : Clock::time_point{};
+    const uint32_t r = wait_handles({hs, count}, {objects, count}, a[2] != 0, a[3]);
     if (log_waits()) {
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count();
         if (ms >= 50)
@@ -271,6 +438,9 @@ STDCALL(kernel32, WaitForMultipleObjects, 4) {
     return r;
 }
 STDCALL(kernel32, Sleep, 1) {
+#if defined(__SWITCH2__) && !defined(DIRT2_SWITCH_RELEASE)
+    UpdateTiming timing("Sleep", a[0]);
+#endif
     if (a[0] == 0) std::this_thread::yield();
     else std::this_thread::sleep_for(std::chrono::milliseconds(a[0]));
     if (log_waits() && a[0] >= 50) rt::log("t%u Sleep(%u) [from %08X]", rt::current_thread_id(), a[0], rd32(c->esp));
@@ -281,7 +451,7 @@ STDCALL(kernel32, Sleep, 1) {
 STDCALL(kernel32, CreateEventA, 4) { return handle_new(std::make_shared<Event>(a[1] != 0, a[2] != 0)); }
 bool shim::set_event(uint32_t h) { return modify<Event>(h, [](Event& e) { e.set = true; return 1u; }) != 0; }
 STDCALL(kernel32, SetEvent, 1) { return set_event(a[0]) ? 1 : 0; }
-STDCALL(kernel32, ResetEvent, 1) { return modify<Event>(a[0], [](Event& e) { e.set = false; return 1u; }); }
+STDCALL(kernel32, ResetEvent, 1) { return modify<Event>(a[0], [](Event& e) { e.set = false; return 1u; }, false); }
 STDCALL(kernel32, CreateMutexA, 3) {
     auto m = std::make_shared<Mutex>();
     if (a[1]) {
@@ -328,10 +498,10 @@ STDCALL(kernel32, CreateThread, 6) {
     const uint32_t h = handle_new(t);
     std::weak_ptr<ThreadObj> weak = t;
     {
-        std::lock_guard lk(g_wmu);  // keep on_exit from racing with id assignment
+        std::lock_guard lk(t->mu);  // keep on_exit from racing with id assignment
         t->id = rt::start_thread(a[2], a[3], a[1], (a[4] & 4) != 0, [weak](uint32_t code) {
             if (auto o = weak.lock()) {
-                std::lock_guard lk2(g_wmu);
+                std::lock_guard lk2(o->mu);
                 o->done = true;
                 o->exit_code = code;
                 o->wake();
@@ -354,7 +524,7 @@ STDCALL(kernel32, SuspendThread, 1) {
 STDCALL(kernel32, GetExitCodeThread, 2) {
     auto t = handle_as<ThreadObj>(a[0]);
     if (!t) return 0;
-    std::lock_guard lk(g_wmu);
+    std::lock_guard lk(t->mu);
     wr32(a[1], t->exit_code);
     return 1;
 }
@@ -364,7 +534,7 @@ STDCALL(kernel32, GetCurrentThread, 0) { return kCurrentThread; }
 
 // ---- critical sections ----
 STDCALL(kernel32, InitializeCriticalSection, 1) {
-    if (std::getenv("DIRT2_LOG_CS")) rt::log("InitializeCriticalSection(%08X) from %08X", a[0], rd32(c->esp));
+    if (shim::debug_env("DIRT2_LOG_CS")) rt::log("InitializeCriticalSection(%08X) from %08X", a[0], rd32(c->esp));
     cs_init(a[0]);
     return 0;
 }
@@ -373,6 +543,9 @@ STDCALL(kernel32, DeleteCriticalSection, 1) {
     return 0;
 }
 STDCALL(kernel32, EnterCriticalSection, 1) {
+#if defined(__SWITCH2__) && !defined(DIRT2_SWITCH_RELEASE)
+    UpdateTiming timing("EnterCriticalSection", a[0]);
+#endif
     cs_for(a[0]).m.lock();
     wr32(a[0] + 8, rd32(a[0] + 8) + 1);
     wr32(a[0] + 12, rt::current_thread_id());

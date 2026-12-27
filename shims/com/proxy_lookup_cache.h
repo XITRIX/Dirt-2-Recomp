@@ -11,10 +11,20 @@ class ProxyLookupCache {
     static_assert(Slots && !(Slots & (Slots - 1)));
     static constexpr std::size_t Ways = Slots < 4 ? Slots : 4;
     static constexpr std::size_t Sets = Slots / Ways;
-    struct Entry { uint32_t guest = 0; uint64_t generation = 0; Pointer host = nullptr; };
-    std::array<Entry, Slots> entries{};
-    std::array<uint8_t, Sets> next{};
+    // A generation change invalidates every way in a set together. Store
+    // tags next to one another and touch only the matched host pointer.
+    struct alignas(64) Set {
+        std::array<uint32_t, Ways> guests{};
+        std::array<Pointer, Ways> hosts{};
+        uint64_t generation = 0;
+        uint8_t next = 0;
+    };
+    std::array<Set, Sets> sets{};
     mutable uint64_t hits = 0, misses = 0;
+    uint64_t receiver_generation = 0;
+    Pointer receiver_host{};
+    uint32_t receiver_guest = 0;
+    uint64_t receiver_hits = 0;
     static std::size_t index(uint32_t guest) {
         // Low-bit masking preserved allocator strides: proxies separated by
         // 1024 bytes all evicted one another in the former64-slot direct map.
@@ -23,32 +33,59 @@ class ProxyLookupCache {
         return std::size_t((uint64_t(hash) * Sets) >> 32);
     }
 public:
+    // The device context is usually the receiver of consecutive draw calls.
+    // Argument lookups must not evict this entry. Use exactly the same
+    // lifetime check as the four-way cache, including on address reuse.
+    Pointer find_receiver(uint32_t guest, uint64_t generation) {
+        if (guest && guest == receiver_guest && generation == receiver_generation) {
+            ++hits;
+            ++receiver_hits;
+            return receiver_host;
+        }
+        auto host = find(guest, generation);
+        if (host) {
+            receiver_guest = guest;
+            receiver_generation = generation;
+            receiver_host = host;
+        }
+        return host;
+    }
+    uint64_t take_receiver_hits() {
+        auto result = receiver_hits;
+        receiver_hits = 0;
+        return result;
+    }
     Pointer find(uint32_t guest, uint64_t generation) const {
-        const auto first = index(guest) * Ways;
-        for (std::size_t i = 0; i < Ways; ++i) {
-            const auto& e = entries[first + i];
-            if (guest && e.guest == guest && e.generation == generation && e.host) {
-                ++hits;
-                return e.host;
+        const Set& set = sets[index(guest)];
+        if (guest && set.generation == generation) {
+            for (std::size_t i = 0; i < Ways; ++i) {
+                if (set.guests[i] == guest) {
+                    ++hits;
+                    return set.hosts[i];
+                }
             }
         }
         ++misses;
         return nullptr;
     }
     void put(uint32_t guest, uint64_t generation, Pointer host) {
-        const auto set = index(guest), first = set * Ways;
-        for (std::size_t i = 0; i < Ways; ++i)
-            if (entries[first + i].guest == guest) {
-                entries[first + i] = {guest, generation, host};
+        if (guest == receiver_guest) receiver_guest = 0;
+        Set& set = sets[index(guest)];
+        if (set.generation != generation) {
+            set.guests.fill(0);
+            set.next = 0;
+            set.generation = generation;
+        }
+        for (std::size_t i = 0; i < Ways; ++i) {
+            if (set.guests[i] == guest || !set.guests[i]) {
+                set.guests[i] = guest;
+                set.hosts[i] = host;
                 return;
             }
-        for (std::size_t i = 0; i < Ways; ++i)
-            if (!entries[first + i].host || entries[first + i].generation != generation) {
-                entries[first + i] = {guest, generation, host};
-                return;
-            }
-        entries[first + next[set]] = {guest, generation, host};
-        next[set] = uint8_t((next[set] + 1) % Ways);
+        }
+        set.guests[set.next] = guest;
+        set.hosts[set.next] = host;
+        set.next = uint8_t((set.next + 1) % Ways);
     }
     // Called on the owning thread only; no shared per-call counter contention.
     std::array<uint64_t, 2> take_statistics() const {

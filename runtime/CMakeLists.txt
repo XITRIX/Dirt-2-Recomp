@@ -5,10 +5,10 @@ add_library(recomp_runtime STATIC
   src/dispatch.cpp
   src/thread.cpp
   src/cpu.cpp
-  src/seh.cpp
-  src/watch.cpp
-  src/profiler.cpp
-  src/profiler_switch.cpp)
+  src/seh.cpp)
+if(NOT DIRT2_SWITCH_RELEASE)
+  target_sources(recomp_runtime PRIVATE src/watch.cpp src/profiler.cpp src/profiler_switch.cpp)
+endif()
 target_include_directories(recomp_runtime PUBLIC include)
 target_compile_options(recomp_runtime PRIVATE -Wall -Wno-unused-parameter)
 find_package(Threads REQUIRED)

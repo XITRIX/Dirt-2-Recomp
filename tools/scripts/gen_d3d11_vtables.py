@@ -131,7 +131,7 @@ def main():
     lines.append("")
     for name, methods in ifaces:
         lines.append(f"// {name}: {len(methods)} methods")
-        lines.append(f"static const recomp_fn vt_{name}[] = {{")
+        lines.append(f"static const BridgeSlot vt_{name}[] = {{")
         lines.append(f"    &QI<{name}>, &AddRefB<{name}>, &ReleaseB<{name}>,")
         for mname, _ in methods[3:]:
             lines.append(f"    SLOT({name}, {mname}),")

@@ -1,5 +1,6 @@
 // Small backend-independent rendering regressions. These are original tests,
 // not a port of Wine's Windows-dependent conformance suite.
+#include "../debug_env.h"
 #include "conformance.h"
 #include "recomp/host.h"
 #include <algorithm>
@@ -328,7 +329,7 @@ struct Suite {
 } // namespace
 
 unsigned run_if_requested(IDirect3D9* d3d, UINT adapter, D3DDEVTYPE type, HWND window, DWORD flags) {
-    const char* directory=std::getenv("DIRT2_D3D9_TESTS");
+    const char* directory=shim::debug_env("DIRT2_D3D9_TESTS");
     static std::atomic<bool> ran{false};
     if(!d3d || !directory || !*directory || ran.exchange(true)) return 0;
     const std::filesystem::path out(directory);

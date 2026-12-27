@@ -1,6 +1,7 @@
 // XInput 1.3 on SDL3 gamepads (GameController on Apple platforms).
 // Player 1 falls back to a keyboard-driven virtual pad when no gamepad is
 // connected, which is what development on a Mac without a controller needs.
+#include "../debug_env.h"
 #include <SDL3/SDL.h>
 #include "../../platform/sdl/virtual_controller.h"
 
@@ -38,7 +39,7 @@ std::mutex g_mu;
 SDL_Gamepad* g_pads[4] = {};
 PadState g_last[4];
 uint32_t g_packet[4] = {};
-#ifdef __SWITCH__
+#if defined(__SWITCH__) && !defined(DIRT2_SWITCH_RELEASE)
 bool g_dump_chord[4] = {};
 std::atomic<unsigned> g_dump_pad{0};
 Uint64 g_dump_feedback_until = 0;
@@ -47,7 +48,7 @@ Uint64 g_dump_feedback_until = 0;
 // DIRT2_INPUT_TRACE=1 logs the first call per (function, index, result) and
 // every gamepad state change, to diagnose pads the game ignores.
 bool trace_on() {
-    static const bool on = std::getenv("DIRT2_INPUT_TRACE") != nullptr;
+    static const bool on = shim::debug_env("DIRT2_INPUT_TRACE") != nullptr;
     return on;
 }
 
@@ -182,7 +183,7 @@ std::vector<ScriptStep> parse_script(const char* text) {
 
 // Adds the scripted inputs active now to player 1's state.
 void apply_script(PadState& s) {
-    static const char* text = std::getenv("DIRT2_INPUT_SCRIPT");
+    static const char* text = shim::debug_env("DIRT2_INPUT_SCRIPT");
     if (!text) return;
     static const std::vector<ScriptStep> steps = parse_script(text);
     static const Uint64 t0 = SDL_GetTicksNS();
@@ -222,7 +223,7 @@ STDCALL_ORD(xinput1_3, 2, 2) {  // XInputGetState(index, XINPUT_STATE*)
         trace_call(2, idx, ERROR_DEVICE_NOT_CONNECTED);
         return ERROR_DEVICE_NOT_CONNECTED;
     }
-#ifdef __SWITCH__
+#if defined(__SWITCH__) && !defined(DIRT2_SWITCH_RELEASE)
     // Minus/Plus together: one request per full release, hidden from the game
     // while the chord is held so it does not also pause/back out of this screen.
     constexpr uint16_t dump_buttons = XI_START | XI_BACK;
@@ -262,7 +263,7 @@ STDCALL_ORD(xinput1_3, 2, 2) {  // XInputGetState(index, XINPUT_STATE*)
 
 namespace shim {
 void gpu_dump_finished(bool success) {
-#ifdef __SWITCH__
+#if defined(__SWITCH__) && !defined(DIRT2_SWITCH_RELEASE)
     std::lock_guard lk(g_mu);
     if (SDL_Gamepad* p = g_pads[g_dump_pad.load()])
         SDL_RumbleGamepad(p, success ? 0x9000 : 0x3000, success ? 0x9000 : 0, success ? 450 : 900);
@@ -276,7 +277,7 @@ STDCALL_ORD(xinput1_3, 3, 2) {  // XInputSetState(index, XINPUT_VIBRATION*)
     if (idx > 3) return ERROR_DEVICE_NOT_CONNECTED;
     std::lock_guard lk(g_mu);
     if (!g_pads[idx]) return idx == 0 ? 0 : ERROR_DEVICE_NOT_CONNECTED;
-#ifdef __SWITCH__
+#if defined(__SWITCH__) && !defined(DIRT2_SWITCH_RELEASE)
     if (idx == g_dump_pad && SDL_GetTicks() < g_dump_feedback_until) return 0;
 #endif
     if (a[1]) SDL_RumbleGamepad(g_pads[idx], rd16(a[1]), rd16(a[1] + 2), 10000);

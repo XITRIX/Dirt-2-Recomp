@@ -2,18 +2,21 @@
 #include <cstdlib>
 #include <map>
 #include <mutex>
-#include <shared_mutex>
+#include <atomic>
 #include <unordered_map>
 
 #include "shim.h"
 
 namespace shim {
 
+#if !defined(DIRT2_SWITCH_RELEASE)
 bool g_trace = std::getenv("RECOMP_TRACE") != nullptr;
 
 void trace_call(const char* sym, uint32_t ret_addr, const Args& a, uint32_t result) {
     rt::log("t%u %s(%08X, %08X, %08X, %08X) = %08X  [from %08X]", rt::current_thread_id(), sym + 4, a[0], a[1], a[2], a[3], result, ret_addr);
 }
+
+#endif
 
 namespace {
 
@@ -38,9 +41,18 @@ std::string lower(std::string s) {
     return s;
 }
 
-std::shared_mutex g_handle_mu;
-std::unordered_map<uint32_t, std::shared_ptr<KObject>> g_handles;
-uint32_t g_next_handle = 0x1000;
+// Independent handles need not contend on the SDK's shared rwlock.
+// A close invalidates only the cache slots for its bucket. A weak hit
+// cannot keep a closed object alive or resurrect a duplicated handle.
+struct alignas(64) HandleBucket {
+    std::mutex mu;
+    std::atomic<uint64_t> revision{0};
+    std::unordered_map<uint32_t, std::shared_ptr<KObject>> objects;
+};
+constexpr size_t kHandleBuckets = 64;
+HandleBucket g_handles[kHandleBuckets];
+std::atomic<uint32_t> g_next_handle{0x1000};
+size_t handle_bucket(uint32_t h) { return (h >> 2) % kHandleBuckets; }
 
 }  // namespace
 
@@ -69,22 +81,49 @@ uint32_t resolve_export(const std::string& dll, const char* name, uint16_t ordin
 // ---- handles ----
 
 uint32_t handle_new(std::shared_ptr<KObject> obj) {
-    std::lock_guard lk(g_handle_mu);
-    const uint32_t h = g_next_handle;
-    g_next_handle += 4;
-    g_handles[h] = std::move(obj);
+    const uint32_t h = g_next_handle.fetch_add(4, std::memory_order_relaxed);
+    auto& bucket = g_handles[handle_bucket(h)];
+    std::lock_guard lk(bucket.mu);
+    bucket.objects[h] = std::move(obj);
     return h;
 }
 
 std::shared_ptr<KObject> handle_get(uint32_t h) {
-    std::shared_lock lk(g_handle_mu);
-    auto it = g_handles.find(h);
-    return it == g_handles.end() ? nullptr : it->second;
+    const auto index = handle_bucket(h);
+    auto& bucket = g_handles[index];
+#if defined(__SWITCH2__)
+    struct Slot {
+        std::weak_ptr<KObject> object;
+        uint64_t revision = 0;
+        uint32_t handle = 0;
+    };
+    static thread_local auto slots = std::make_unique<Slot[]>(kHandleBuckets);
+    auto& slot = slots[index];
+    if (slot.handle == h && slot.revision == bucket.revision.load(std::memory_order_acquire))
+        if (auto obj = slot.object.lock()) return obj;
+#endif
+    std::lock_guard lk(bucket.mu);
+    auto it = bucket.objects.find(h);
+    if (it == bucket.objects.end()) return nullptr;
+#if defined(__SWITCH2__)
+    slot = {it->second, bucket.revision.load(std::memory_order_relaxed), h};
+#endif
+    return it->second;
 }
 
 bool handle_close(uint32_t h) {
-    std::lock_guard lk(g_handle_mu);
-    return g_handles.erase(h) != 0;
+    auto& bucket = g_handles[handle_bucket(h)];
+    // Run the last destructor outside the bucket lock.
+    std::shared_ptr<KObject> retired;
+    {
+        std::lock_guard lk(bucket.mu);
+        auto it = bucket.objects.find(h);
+        if (it == bucket.objects.end()) return false;
+        retired = std::move(it->second);
+        bucket.objects.erase(it);
+        bucket.revision.fetch_add(1, std::memory_order_release);
+    }
+    return true;
 }
 
 uint32_t handle_dup(uint32_t h) {

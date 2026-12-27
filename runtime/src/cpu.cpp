@@ -19,6 +19,9 @@
 #endif
 
 #include "recomp/host.h"
+#if defined(__SWITCH2__)
+#include "recomp/profile_buffer.h"
+#endif
 
 namespace rt {
 
@@ -37,7 +40,23 @@ void host_backtrace(int depth) {
 
 }  // namespace
 
+#if defined(__SWITCH2__) && !defined(DIRT2_SWITCH_RELEASE)
+static ProfileBuffer<65536> profile_buffer;
+static std::atomic<bool> buffer_enabled{false};
+void enable_profile_buffer() { buffer_enabled.store(true, std::memory_order_release); }
+void flush_profile_buffer() {
+    profile_buffer.flush([](const char* data, size_t length) {
+        std::fwrite(data, 1, length, stderr);
+        std::fflush(stderr);
+    });
+}
+#endif
+
 void log(const char* fmt, ...) {
+#if defined(DIRT2_SWITCH_RELEASE)
+    // Keep fatal errors and applet error reporting independent of debug logs.
+    (void)fmt;
+#else
     // One fprintf per line, with a millisecond timestamp since start, so lines
     // from different threads do not interleave.
     static const auto t0 = std::chrono::steady_clock::now();
@@ -47,7 +66,19 @@ void log(const char* fmt, ...) {
     va_start(ap, fmt);
     std::vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
+#if defined(__SWITCH2__)
+    // Preserve immediate diagnostics for startup and errors. Only regular
+    // telemetry is deferred, and only with a running profiler to drain it.
+    if (buffer_enabled.load(std::memory_order_acquire) &&
+        (!std::strncmp(fmt, "perf-", 5) || !std::strncmp(fmt, "prof-wait:", 10) ||
+         !std::strncmp(fmt, "d3d11: %u presents", 18))) {
+        char line[2112];
+        const int n = std::snprintf(line, sizeof line, "[rt %6lld.%03lld] %s\n", ms / 1000, ms % 1000, buf);
+        if (n > 0 && size_t(n) < sizeof line && profile_buffer.append(line, size_t(n))) return;
+    }
+#endif
     std::fprintf(stderr, "[rt %6lld.%03lld] %s\n", ms / 1000, ms % 1000, buf);
+#endif
 }
 
 void fatal(const char* fmt, ...) {
@@ -78,7 +109,9 @@ void fatal(const char* fmt, ...) {
         std::fprintf(stderr, "\n");
     }
     host_backtrace(32);
+#if !defined(DIRT2_SWITCH_RELEASE)
     dump_watch();
+#endif
     std::fflush(stderr);
     // Let a stderr tee (the log file on iOS) write the lines above before the process dies.
     usleep(300 * 1000);
@@ -102,7 +135,9 @@ void report_crash(const char* what, uintptr_t fault) {
         std::fprintf(stderr, "\n");
     }
     host_backtrace(48);
+#if !defined(DIRT2_SWITCH_RELEASE)
     dump_watch();
+#endif
     std::fflush(stderr);
 }
 

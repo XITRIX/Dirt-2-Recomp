@@ -12,7 +12,11 @@
 #include "shader_bundle.h"
 #include "recomp/host.h"
 extern "C" void dirt2D3D11GetCompilerStats(ID3D11Device*, uint64_t*, uint64_t*);
+#if defined(DIRT2_SWITCH_RELEASE)
+static void dirt2_dx11_startup_progress() {}
+#else
 extern "C" void dirt2_dx11_startup_progress();
+#endif
 namespace shim::d3d11 {
 namespace {
 template<class T> struct Release { void operator()(T* p) const { if(p) p->Release(); } };

@@ -1,6 +1,7 @@
 // kernel32: files, directories and paths on top of POSIX, through the VFS.
 // Overlapped I/O completes synchronously (pread/pwrite at the requested offset),
 // which Windows allows and the game's streaming code handles.
+#include "../debug_env.h"
 #include <dirent.h>
 #include <fcntl.h>
 #include <fnmatch.h>
@@ -15,6 +16,7 @@
 #include <vector>
 
 #include "../shim.h"
+#include "update_timing.h"
 #include "../vfs.h"
 
 using namespace shim;
@@ -96,6 +98,9 @@ uint32_t shim::open_file(const std::string& win, uint32_t access, uint32_t dispo
 }
 
 uint32_t shim::open_file_ex(const std::string& win, uint32_t access, uint32_t disposition, uint32_t flags_attrs) {
+#if defined(__SWITCH2__) && !defined(DIRT2_SWITCH_RELEASE)
+    UpdateTiming timing("OpenFile", access);
+#endif
     const std::string host = vfs::host_path(win);
     int flags = O_RDONLY;
     if ((access & GENERIC_WRITE) && (access & GENERIC_READ)) flags = O_RDWR;
@@ -128,7 +133,7 @@ uint32_t shim::open_file_ex(const std::string& win, uint32_t access, uint32_t di
     f->host = host;
     f->overlapped = (flags_attrs & 0x40000000) != 0;
     set_last_error((existed && (disposition == CREATE_ALWAYS || disposition == OPEN_ALWAYS)) ? ERROR_ALREADY_EXISTS : 0);
-    static const bool log_files = std::getenv("DIRT2_LOG_FILES") != nullptr;
+    static const bool log_files = shim::debug_env("DIRT2_LOG_FILES") != nullptr;
     if (log_files) rt::log("t%u open %s%s", rt::current_thread_id(), f->win.c_str(), f->overlapped ? " (overlapped)" : "");
     return handle_new(f);
 }
@@ -163,6 +168,9 @@ void complete_overlapped(uint32_t ov, uint32_t bytes) {
 }
 
 uint32_t do_io(uint32_t h, uint32_t buf, uint32_t n, uint32_t done_out, uint32_t ov, bool write) {
+#if defined(__SWITCH2__) && !defined(DIRT2_SWITCH_RELEASE)
+    UpdateTiming timing(write ? "WriteFile" : "ReadFile", n);
+#endif
     auto f = file_for(h);
     if (!f) {
         set_last_error(ERROR_INVALID_HANDLE);
@@ -186,7 +194,7 @@ uint32_t do_io(uint32_t h, uint32_t buf, uint32_t n, uint32_t done_out, uint32_t
         std::lock_guard lk(f->mu);
         r = write ? ::write(f->fd, rt::host_ptr(buf), n) : ::read(f->fd, rt::host_ptr(buf), n);
     }
-    static const bool log_io = std::getenv("DIRT2_LOG_FILES") != nullptr;
+    static const bool log_io = shim::debug_env("DIRT2_LOG_FILES") != nullptr;
     if (log_io && !ov)
         rt::log("t%u %s %s n=%u -> %zd", rt::current_thread_id(), write ? "write" : "read", f->win.c_str(), n, r);
     if (log_io && ov)

@@ -22,10 +22,16 @@ void arm_codegen_fixture(X86* c) {
     wr128(a + 164, rd128(a + 5));
     c->eax = rd32(a + 140);
     c->ecx = rd16(a + 132);
+#if defined(RECOMP_PACKED_ARM64)
+    c->xmm[0].vf = c->xmm[5].vf * c->xmm[6].vf;
+    c->xmm[0].vf += c->xmm[7].vf;
+#endif
     for (unsigned i = 0; i < 4; ++i) {
         const float x = c->xmm[5].f[i], y = c->xmm[6].f[i], z = c->xmm[7].f[i];
+#if !defined(RECOMP_PACKED_ARM64)
         c->xmm[0].f[i] = x * y;
         c->xmm[0].f[i] = c->xmm[0].f[i] + z;
+#endif
         c->xmm[1].f[i] = sse_minf(x, y);
         c->xmm[2].f[i] = sse_maxf(x, y);
         c->xmm[3].u[i] = sse_cmp(i, x, y);

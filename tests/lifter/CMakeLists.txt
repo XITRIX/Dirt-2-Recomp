@@ -37,6 +37,11 @@ set_source_files_properties(${_gen} PROPERTIES COMPILE_OPTIONS "-w;-O2;-fno-stri
 
 add_executable(lifter_difftest runner.cpp ${_gen})
 target_include_directories(lifter_difftest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/runtime/include)
+option(DIRT2_TEST_ARM64_PACKED "Exercise the Switch 2 vectorized lifter on an ARM64 host" OFF)
+if(DIRT2_TEST_ARM64_PACKED)
+  set_property(SOURCE ${_gen} APPEND PROPERTY COMPILE_DEFINITIONS RECOMP_PACKED_ARM64=1 RECOMP_TSO=1 RECOMP_ALIGNED_WINDOW=1 RECOMP_INLINE_GUEST_MEMORY=1)
+  set_property(SOURCE ${_gen} APPEND PROPERTY COMPILE_OPTIONS -ffp-contract=off)
+endif()
 target_link_libraries(lifter_difftest PRIVATE ${DIRT2_UNICORN})
 target_compile_options(lifter_difftest PRIVATE -Wall -Wno-unused-parameter)
 
